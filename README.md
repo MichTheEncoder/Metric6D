@@ -38,7 +38,35 @@ All videos below are generated directly from **unseen 3D CAD models** with **pur
 
 ---
 
-### 2. High-Speed Handheld 6DoF Tracking & Live 3D Digital Twin (Phone RGB)
+### 2. 6× Identical Semi-Transparent Bottles · 2-Story 3D Tower & Cap-Bridge (Phone RGB)
+
+<p align="center">
+  <a href="https://github.com/gaoxiang12/Metric6D/raw/main/assets/demos/six_bottles_ar_overlay.mp4">
+    <img src="assets/demos/six_bottles_ar_overlay_preview.webp" alt="Metric6D 6-Bottle Semi-Transparent 3D Tower Stacking Demo" width="100%" />
+  </a>
+</p>
+
+- **Setup:** Continuous 45-second monocular smartphone RGB sequence with **6 identical semi-transparent bottles** (`B1`–`B6`) rearranged live by hand across 5 phases.
+- **Highlights:** Zero-shot 6-instance lock-on → mid-air 90° rotation & dual horizontal cap-to-cap balancing → heavy hand & bottle-on-bottle occlusion recovery → vertical cap-on-cap stacking into a `3×2` two-story 3D bottle tower → multi-angle camera pan with consistent 6DoF alignment.
+- **Full 1080p Video (45s):** [Download / Watch `six_bottles_ar_overlay.mp4`](https://github.com/gaoxiang12/Metric6D/raw/main/assets/demos/six_bottles_ar_overlay.mp4) ([view in repo](assets/demos/six_bottles_ar_overlay.mp4))
+
+---
+
+### 3. 9× Identical Bottles in Retail Fridge · Yaw-Locked Tracking & 3D Orbit (Phone RGB)
+
+<p align="center">
+  <a href="https://github.com/gaoxiang12/Metric6D/raw/main/assets/demos/jasmine_honey_tea_9obj_6dof_yawlock_demo.mp4">
+    <img src="assets/demos/jasmine_honey_tea_9obj_6dof_yawlock_preview.webp" alt="Metric6D 9-Bottle Retail Display Yaw-Locked Tracking and 3D Orbit" width="100%" />
+  </a>
+</p>
+
+- **Setup:** Handheld monocular RGB recording of **9 identical cylindrical translucent bottles** tightly clustered inside a reflective retail display cooler.
+- **Highlights:** Zero-shot `9/9` multi-instance initialization, continuous yaw-locked tracking (swing-twist symmetry lock on shelf with dynamic spin unlock when picked up by hand), and a depth-free 3D orbit reveal recovering the true metric 3D layout (`8` standing + `1` horizontal bottle).
+- **Full 1080p Video (30s):** [Download / Watch `jasmine_honey_tea_9obj_6dof_yawlock_demo.mp4`](https://github.com/gaoxiang12/Metric6D/raw/main/assets/demos/jasmine_honey_tea_9obj_6dof_yawlock_demo.mp4) ([view in repo](assets/demos/jasmine_honey_tea_9obj_6dof_yawlock_demo.mp4))
+
+---
+
+### 4. High-Speed Handheld 6DoF Tracking & Live 3D Digital Twin (Phone RGB)
 
 <p align="center">
   <a href="https://github.com/gaoxiang12/Metric6D/raw/main/assets/demos/oriental_leaf_fast_spin_6dof_demo.mp4">
@@ -52,7 +80,7 @@ All videos below are generated directly from **unseen 3D CAD models** with **pur
 
 ---
 
-### 3. Multi-Object Tabletop 6DoF Tracking with Occlusion Handling (Phone RGB)
+### 5. Multi-Object Tabletop 6DoF Tracking with Occlusion Handling (Phone RGB)
 
 <p align="center">
   <a href="https://github.com/gaoxiang12/Metric6D/raw/main/assets/demos/desk_tea_and_bell_demo.mp4">
