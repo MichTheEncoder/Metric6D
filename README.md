@@ -4,6 +4,8 @@
 
 **Millimeter-Accurate Zero-Shot 6DoF Object Perception & Real-Time Tracking**
 
+**English** | [简体中文](README_ZH.md)
+
 [![Code License: MIT](https://img.shields.io/badge/Code%20License-MIT-green.svg)](#license)
 [![Weights License: DINOv3](https://img.shields.io/badge/Weights-DINOv3%20License-blue.svg)](#license)
 [![Status: Preview](https://img.shields.io/badge/Release-Code%20%26%20Weights%20Coming%20Soon-orange.svg)](#release-roadmap)
