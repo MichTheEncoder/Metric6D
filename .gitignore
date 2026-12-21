@@ -1,0 +1,61 @@
+# Private / machine-specific configs & internal workspace notes
+.local/
+.cache/
+agent.md
+paper/
+
+# Local datasets, pretrained weights, checkpoints, and run outputs
+playground/
+result/
+data/
+
+# Python / build / test / tooling artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+.venv/
+venv/
+
+# Model weights, TorchScript exports, 3D raw assets, and archives
+*.ckpt
+*.pt
+*.pth
+*.safetensors
+*.bin
+*.onnx
+*.engine
+*.trt
+mobileclip2_*.ts
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+*.z0*
+*.7z
+*.h5
+*.hdf5
+*.npy
+*.npz
+*.ply
+*.obj
+*.glb
+*.gltf
+*.stl
+
+# Experiment tracking, logs, and editor/OS files
+wandb/
+*.log
+*.tmp
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo
