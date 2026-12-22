@@ -199,7 +199,12 @@ Metric6D/
 └── datasets/                            # BOP 评测数据集（lmo, tless, ipd, xyzibd, itoddmv 等）
 ```
 
-- **Metric6D 权重校验（`Metric6D.pt`，`1.43 GB`）：** 可执行 `(cd weights && sha256sum -c Metric6D.pt.sha256)` 校验完整性（官方 SHA-256：`bdd4dfc0e968d16676d66bfc804eb6ed352da91478cd54550cecc7f9d60380a5`）。
+- **Metric6D 权重下载与校验（`Metric6D.pt`，`1.43 GB`）：** 从 [GitHub Releases (`v1.0.0`)](https://github.com/gaoxiang12/Metric6D/releases/tag/v1.0.0) 直接下载并校验完整性：
+  ```bash
+  curl -L -o weights/Metric6D.pt https://github.com/gaoxiang12/Metric6D/releases/download/v1.0.0/Metric6D.pt
+  (cd weights && sha256sum -c Metric6D.pt.sha256)
+  ```
+  *（官方 SHA-256：`bdd4dfc0e968d16676d66bfc804eb6ed352da91478cd54550cecc7f9d60380a5`。）*
 - **自定义路径环境变量：** 可随时通过 `METRIC6D_WEIGHTS`、`METRIC6D_PRETRAINED_DIR`、`METRIC6D_SAM3_DIR` 与 `METRIC6D_DATASETS_DIR` 指定外部目录。
 
 ---
@@ -312,8 +317,8 @@ Metric6D/
 - [x] 项目主页上线与 1080p 实测演示视频发布（13 个 BOP 数据集 + 手机单目追踪）
 - [x] 完成 BOP Challenge 纯 RGB 官方隐藏测试集登榜（BOP-Classic-Core **纯 RGB #1**、BOP-Industrial **全榜 #2 / XYZ-IBD 世界 #1**）
 - [x] 开源 `metric6d` 核心网络架构、BOP 可复现评测流程、零训练 RGB-D 与视频追踪 Demo CLI
-- [x] 导出并校验与官方榜单比特级一致的 `Metric6D.pt` 纯推理权重（`1.43 GB`）
-- [ ] 发布公开权重下载镜像并完成 BOP Challenge 零训练 RGB-D 官方榜单核验
+- [x] 导出并在 [GitHub Releases (`v1.0.0`)](https://github.com/gaoxiang12/Metric6D/releases/tag/v1.0.0) 发布与官方榜单比特级一致的 `Metric6D.pt` 纯推理权重（`1.43 GB`）
+- [ ] 完成 BOP Challenge 零训练 RGB-D 官方榜单核验
 
 ---
 

@@ -4,15 +4,16 @@ This directory stores the pretrained **Metric6D** inference checkpoint and check
 
 ## Checkpoints
 
-| File | Architecture | Precision | Size | SHA-256 |
-| :--- | :--- | :---: | :---: | :--- |
-| `Metric6D.pt` | DINOv3 ViT-L/16 + 4-block Cross-Attn + DPT + Calibrated Scorer | FP32 | `1.43 GB` (`1,425.79 MB`) | `bdd4dfc0e968d16676d66bfc804eb6ed352da91478cd54550cecc7f9d60380a5` |
+| File | Architecture | Precision | Size | Download | SHA-256 |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| `Metric6D.pt` | DINOv3 ViT-L/16 + 4-block Cross-Attn + DPT + Calibrated Scorer | FP32 | `1.43 GB` (`1,425.79 MB`) | [GitHub Release `v1.0.0`](https://github.com/gaoxiang12/Metric6D/releases/download/v1.0.0/Metric6D.pt) | `bdd4dfc0e968d16676d66bfc804eb6ed352da91478cd54550cecc7f9d60380a5` |
 
 > `Metric6D.pt` is the **exact** inference checkpoint used for all official BOP Challenge submissions (`#1 Pure RGB` on BOP-Classic-Core, `#2 Overall / #1 XYZ-IBD` on BOP-Industrial, and zero-training `--use-depth` RGB-D) and all 1080p demos. Optimizer states and training metadata have been stripped while preserving bit-for-bit identical weights.
 
-## Verification
+## Download & Verification
 
 ```bash
+curl -L -o weights/Metric6D.pt https://github.com/gaoxiang12/Metric6D/releases/download/v1.0.0/Metric6D.pt
 (cd weights && sha256sum -c Metric6D.pt.sha256)
 ```
 

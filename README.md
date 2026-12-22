@@ -199,7 +199,12 @@ Metric6D/
 └── datasets/                            # BOP datasets (lmo, tless, ipd, xyzibd, itoddmv, ...)
 ```
 
-- **Metric6D Checkpoint (`Metric6D.pt`, `1.43 GB`):** Verify integrity via `(cd weights && sha256sum -c Metric6D.pt.sha256)` (expected SHA-256: `bdd4dfc0e968d16676d66bfc804eb6ed352da91478cd54550cecc7f9d60380a5`).
+- **Metric6D Checkpoint (`Metric6D.pt`, `1.43 GB`):** Download directly from [GitHub Releases (`v1.0.0`)](https://github.com/gaoxiang12/Metric6D/releases/tag/v1.0.0) and verify integrity:
+  ```bash
+  curl -L -o weights/Metric6D.pt https://github.com/gaoxiang12/Metric6D/releases/download/v1.0.0/Metric6D.pt
+  (cd weights && sha256sum -c Metric6D.pt.sha256)
+  ```
+  *(Expected SHA-256: `bdd4dfc0e968d16676d66bfc804eb6ed352da91478cd54550cecc7f9d60380a5`.)*
 - **Custom Paths via Environment Variables:** Override defaults anytime with `METRIC6D_WEIGHTS`, `METRIC6D_PRETRAINED_DIR`, `METRIC6D_SAM3_DIR`, and `METRIC6D_DATASETS_DIR`.
 
 ---
@@ -312,8 +317,8 @@ Metric6D/
 - [x] Project launch & 1080p demo showcase (13 BOP datasets + handheld smartphone tracking)
 - [x] Official BOP Challenge Pure-RGB hidden-test leaderboard submissions (**#1 RGB** on BOP-Classic-Core, **#2 Overall / #1 XYZ-IBD** on BOP-Industrial)
 - [x] Open-source `metric6d` network architecture, BOP reproducible evaluation, zero-training RGB-D & video demo CLI
-- [x] Export verified `Metric6D.pt` inference weights (`1.43 GB`, bit-exact parity with BOP submissions)
-- [ ] Publish public weight download mirror & complete official BOP zero-training RGB-D leaderboard verification
+- [x] Export and publish verified `Metric6D.pt` inference weights (`1.43 GB`, bit-exact parity with BOP submissions) on [GitHub Releases (`v1.0.0`)](https://github.com/gaoxiang12/Metric6D/releases/tag/v1.0.0)
+- [ ] Complete official BOP Challenge zero-training RGB-D leaderboard verification
 
 ---
 
