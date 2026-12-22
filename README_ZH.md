@@ -6,6 +6,9 @@
 
 [English](README.md) | **简体中文**
 
+[![BOP-Classic-Core RGB: #1 (72.2 AP)](https://img.shields.io/badge/BOP--Classic--Core%20RGB-%231%20%2872.2%20AP%29-F5B041.svg)](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/bop-classic-core/None/)
+[![BOP-Industrial: #2 Overall (88.6 AP)](https://img.shields.io/badge/BOP--Industrial-%232%20Overall%20%2888.6%20AP%29-2ECC71.svg)](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/bop-industrial/None/)
+[![XYZ-IBD: #1 Overall (91.0 AP)](https://img.shields.io/badge/XYZ--IBD-%231%20Overall%20%2891.0%20AP%29-F5B041.svg)](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/xyz-ibd/None/)
 [![Code License: MIT](https://img.shields.io/badge/Code%20License-MIT-green.svg)](#开源协议)
 [![Weights License: DINOv3](https://img.shields.io/badge/Weights-DINOv3%20License-blue.svg)](#开源协议)
 [![Status: Preview](https://img.shields.io/badge/Release-Code%20%26%20Weights%20Coming%20Soon-orange.svg)](#发布计划)
@@ -16,7 +19,13 @@
 
 ---
 
-> **发布进度：** BOP Challenge 官方隐藏测试集评测正在收尾中。重构后的 `metric6d` 代码库、推理与视频追踪 CLI 以及预训练权重将在评测完成后正式开源，欢迎先浏览下方实测演示视频。
+## 最新进展 · BOP Challenge 官方测试集登榜亮点
+
+> **BOP 官方隐藏测试集排名已正式上线（`2026-12`，[bop.felk.cvut.cz](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/bop-classic-core/None/)）：** 在**纯光追合成 RGB 训练**（零 BOP 真实图、零 `train_pbr`、零深度传感器、零逐物体微调）下，**Metric6D** 于 *Model-based 6D Detection of Unseen Objects* 官方赛道刷新多项纯 RGB 历史纪录：
+>
+> - **🥇 [BOP-Classic-Core](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/bop-classic-core/None/) 纯 RGB 总榜第一（`72.2 AP_Core`）：** **[Metric6D（单视图纯 RGB）](https://bop.felk.cvut.cz/method_info/2077/)** 在全部 7 个经典数据集上**严格仅用单视图 RGB**（未使用多视图 `ITODD-MV`），仍登顶纯 RGB 总榜 **#1**，反超 CoRL 2026 `3PTv2`（`70.2`，**`+2.0`**）、CVPR 2026 `3PT-Pose`（`68.9`，**`+3.3`**），并大幅领先此前单视图纯 RGB 榜首 `Co-op`（`60.6`，**`+11.6`**）！横扫 **7/7 全集单视图纯 RGB 第一**与 **5/7 纯 RGB 总榜第一**（`LM-O 73.1`、`TUD-L 85.1`、`IC-BIN 61.2`、`HB 84.0`、`YCB-V 70.4`），纯 RGB 即可反超多款 **RGB-D** 方法（`FreeZeV2 70.7`、`Co-op RGB-D 69.3`），单帧均耗仅 `8.6 s`。
+> - **🥇 [XYZ-IBD](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/xyz-ibd/None/) 全榜世界第一（`91.0 AP`）& 🥈 [BOP-Industrial](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/bop-industrial/None/) 总榜第二（`88.6 AP_Industrial`）：** **[Metric6D（多视图纯 RGB）](https://bop.felk.cvut.cz/method_info/2081/)** 在高反光工业密集料箱基准 **`XYZ-IBD` 斩获全模态（含 RGB 与 RGB-D）世界 #1**（`91.0` vs. `3PTv2 90.2`、`3PT-Pose 81.6`、最强 RGB-D `SAM-FP 76.5`），工业总榜位列**全榜 #2**（`IPD 97.5`、`XYZ-IBD 91.0`、`ITODD-MV 77.2`），超越 CVPR 2026 `3PT-Pose`（`88.1`）并**力压榜单全部 RGB-D 方案**——超 RGB-D 第一 `FRTPose-WAPR.v2`（`83.4`）**`+5.2 AP` 且提速 5.0×**，超 `FreeZeV2.2` **`+26.9 AP`**，超 `FoundationPose` **`+39.1 AP`**！
+> - **🚀 开源预告：** 重构后的 `metric6d` 代码库、推理与视频实时追踪 CLI 以及预训练 ViT-L/16 权重将于近期正式开源，欢迎先查看下方官方榜单详情与 1080p 实测演示视频！
 
 ---
 
@@ -103,29 +112,63 @@
 
 ---
 
-## 阶段性基准评测结果
+## BOP Challenge 官方测试集榜单成绩
 
-> *说明：BOP Challenge 官方隐藏测试集评测正在进行中。以下本地评测严格遵循 BOP 官方协议（主指标 `AP = (AP_MSSD + AP_MSPD) / 2`，毫米级高精度指标 `AP-mm` 为 2–20 mm 宏平均 AP）。*
+> 以下榜单成绩均同步自 **[bop.felk.cvut.cz](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/bop-classic-core/None/)** 官方隐藏测试集评测（赛道：**Model-based 6D Detection of Unseen Objects**，主指标 `AP = (AP_MSSD + AP_MSPD) / 2`，以百分制列示；全程零 BOP 真实/PBR 训练图、零测试物体 CAD 重叠、零逐物体微调）。
 
-### BOP-Industrial（多视图纯 RGB · 本地全量 `val`：892 帧 / 20,621 GT）
+### 1. BOP-Industrial · 官方隐藏测试集（`全榜 #2` · `XYZ-IBD 世界 #1`）
 
-| 方法 | 模态 | 视角 | **`AP_Industrial`** | `IPD` | `XYZ-IBD` | `ITODD-MV` | **`AP-mm`** *(IPD / XYZ / ITODD)* |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Metric6D (ViT-L/16)** *（本地全量 `val`）* | **RGB** | 多视图 | **`90.69`** | `97.20` | `88.87` | `85.99` | **`83.96`** *(`91.87 / 80.49 / 79.52`)* |
+实时官方榜单：**[BOP-Industrial](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/bop-industrial/None/)** | 官方提交页：**[Metric6D (RGB, Multi-View)](https://bop.felk.cvut.cz/method_info/2081/)**
 
-### BOP-Classic-Core（统一零分集调参单视图评测）
+| 排名 | 方法 | 模态 | 视角 | **`AP_Industrial`** | `IPD` | `XYZ-IBD` | `ITODD-MV` | 单帧耗时 |
+| :-: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `#1` | `3PTv2` *(CoRL 2026)* | RGB | 多视图 | `91.6` | `98.5` | `90.2` | `86.0` | `19.8 s` |
+| **`#2`** | **[Metric6D (RGB, Multi-View)](https://bop.felk.cvut.cz/method_info/2081/)（Ours）** | **RGB** | **多视图** | **`88.6`** | **`97.5`** | **`91.0` (#1)** | `77.2` | `32.6 s` |
+| `#3` | `3PT-Pose` *(CVPR 2026)* | RGB | 多视图 | `88.1` | `98.4` | `81.6` | `84.4` | `30.5 s` |
+| `#4` | `3PT-Pose-Industrial (IPT)` | RGB | 多视图 | `85.0` | `92.3` | `79.2` | `83.3` | `515.8 s` |
+| `#5` | `FRTPose-WAPR.v2 (Multi View)` *（RGB-D #1）* | RGB-D | 多视图 | `83.4` | `92.6` | `74.4` | `83.1` | `161.5 s` |
+| `#7` | `AlignPose` | RGB | 多视图 | `74.4` | `79.8` | `66.5` | `76.8` | — |
+| `#10` | `FreeZeV2.2` | RGB-D | 单视图 | `61.7` | `43.9` | `63.6` | `77.5` | `16.8 s` |
+| `#13` | `SAM-6D (SAM)` | RGB-D | 单视图 | `52.9` | `41.5` | `57.8` | `59.5` | `2.9 s` |
+| `#15` | `FoundationPose (CNOS-SAM)` | RGB-D | 单视图 | `49.5` | `40.8` | `56.4` | `51.2` | `21.8 s` |
 
-| 配置 | 模态 | `AP_Core` *（7 集均值）* | `LM-O` *(test)* | `T-LESS` *(test)* | `TUD-L` *(test)* | `IC-BIN` *(test)* | `ITODD` *(val)* | `HB` *(val)* | `YCB-V` *(test)* | 单帧耗时 |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Metric6D（纯 RGB）** | RGB | **`68.99`** *（配 MV `71.29`）* | `72.33` | `72.42` | `84.20` | `32.50` | `69.86` *（MV `85.99`）* | `83.45` | `68.15` | `6.1 s/f` |
-| **Metric6D（`--use-depth` 零训练）** *（264 帧配对子集）* | RGB-D | **`85.71`** | `78.79` | `86.94` | `96.07` | `72.92` | `85.34` | `92.26` | `87.66` | `13.6 s/f` |
+- **`XYZ-IBD` 全模态世界 #1（`91.0 AP`，`MSSD 91.3` / `MSPD 90.8`）：** 超越官方榜单全部 RGB 与 RGB-D 方法（领先 `3PTv2` `+0.8`、领先 `3PT-Pose` `+9.4`、领先最强 RGB-D `SAM-FP 76.5` `+14.5`、领先 `FRTPose-WAPR.v2` `+16.6`）。
+- **无深度纯 RGB 全面反超所有 RGB-D 方法：** 相比工业榜 RGB-D 第一名 `FRTPose-WAPR.v2 (Multi View)` 精度高 **`+5.2 AP`** 且速度快 **5.0×**（`32.6 s` vs. `161.5 s`），分别领先 `FreeZeV2.2` **`+26.9 AP`** 与 `FoundationPose` **`+39.1 AP`**。
+- **毫米级高精度参考（`AP-mm`，2–20 mm）：** 同套权重在本地 BOP-Industrial 全量 `val` 集（892 帧 / 20,621 GT）达到 **`83.96 AP-mm`**（`IPD 91.87` / `XYZ-IBD 80.49` / `ITODD-MV 79.52`）及 `90.69 AP_Industrial`。
+
+---
+
+### 2. BOP-Classic-Core · 官方隐藏测试集（`纯 RGB 总榜 #1` · `7/7 全集单视图纯 RGB #1`）
+
+实时官方榜单：**[BOP-Classic-Core](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/bop-classic-core/None/)** | 官方提交页：**[Metric6D (RGB, Single-View)](https://bop.felk.cvut.cz/method_info/2077/)**
+
+| RGB 排名 | 方法 | 模态 | 视角 | **`AP_Core`** | `LM-O` | `T-LESS` | `TUD-L` | `IC-BIN` | `ITODD` | `HB` | `YCB-V` | 单帧耗时 |
+| :-: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`#1`** | **[Metric6D (RGB, Single-View)](https://bop.felk.cvut.cz/method_info/2077/)（Ours）** | **RGB** | **单视图** | **`72.2`** | **`73.1` (#1)** | `73.9` *(单视 #1)* | **`85.1` (#1)** | **`61.2` (#1)** | `57.5` *(单视 #1)* | **`84.0` (#1)** | **`70.4` (#1)** | **`8.6 s`** |
+| `#2` | `3PTv2` *(CoRL 2026)* | RGB | 多视图<sup>†</sup> | `70.2` | `66.4` | `68.4` | `78.0` | `49.3` | `86.0`<sup>†</sup> | `77.2` | `66.1` | — |
+| `#3` | `3PT-Pose` *(CVPR 2026)* | RGB | 多视图<sup>†</sup> | `68.9` | `64.2` | **`77.5`** | `71.8` | `37.1` | `84.4`<sup>†</sup> | `79.6` | `67.5` | `9.0 s` |
+| `#4` | `Co-op (F3DT2D, 5 Hypo)` | RGB | 单视图 | `60.6` | `63.7` | `61.6` | `65.8` | `46.7` | `50.4` | `73.2` | `62.6` | `8.7 s` |
+| `#5` | `Co-op (CNOS, 1 Hypo)` | RGB | 单视图 | `57.7` | `61.5` | `58.8` | `64.1` | `40.9` | `46.5` | `72.7` | `59.2` | `6.4 s` |
+| `#6` | `GigaPose+GenFlow (5 Hypo)` | RGB | 单视图 | `57.5` | `59.7` | `56.5` | `68.8` | `43.9` | `42.5` | `70.7` | `60.7` | `15.5 s` |
+| `#9` | `GigaPose + GenFlow` | RGB | 单视图 | `50.4` | `55.4` | `43.6` | `60.8` | `35.3` | `36.7` | `66.8` | `54.6` | `4.7 s` |
+| *对照* | *`FreeZeV2 (SAM6D, Coarse-to-Fine)`* | *RGB-D* | *单视图* | *`70.7`* | *`74.3`* | *`60.1`* | *`90.2`* | *`53.1`* | *`57.3`* | *`74.1`* | *`85.8`* | *`12.9 s`* |
+| *对照* | *`Co-op (F3DT2D, Coarse, RGBD)`* | *RGB-D* | *单视图* | *`69.3`* | *`69.8`* | *`62.0`* | *`84.1`* | *`56.4`* | *`57.6`* | *`74.6`* | *`80.8`* | *`0.9 s`* |
+
+- **严格单视图纯 RGB 登顶总榜第一：** <sup>†</sup>`3PTv2`（`70.2`）与 `3PT-Pose`（`68.9`）在 `ITODD` 列提交的是多视图 `ITODD-MV` 成绩（`86.0` / `84.4`）；**Metric6D 全程 7 个数据集严格仅用单视图纯 RGB**，依然夺得**纯 RGB 总榜 #1（`72.2`）**——在其余 6 个单视图数据集上均值领先 `3PTv2` 高达 **`+7.05 AP`**（`74.62` vs. `67.57`），并较原严格单视图纯 RGB 榜首 `Co-op` 大幅提升 **`+11.6 AP`**！
+- **7/7 单视图纯 RGB 全满贯 & 5/7 纯 RGB 总榜第一：** 在全部 7 个经典数据集上包揽单视图纯 RGB #1，并在 `LM-O`（较 `3PTv2` `+6.7`）、`TUD-L`（`+7.1`）、`IC-BIN`（较 `3PTv2` `+11.9` / 较 `3PT-Pose` `+24.1`）、`HB`（较 `3PT-Pose` `+4.4`）与 `YCB-V`（较 `3PT-Pose` `+2.9`）5 项刷新纯 RGB 榜单历史新高。
+- **纯 RGB 越级超越多款 RGB-D 基线：** 仅凭单帧 RGB（`72.2`，`8.6 s/f`）即超越官方榜单上多款使用深度图的 RGB-D 方法（如 `FreeZeV2 Coarse-to-Fine 70.7`、`Co-op RGB-D 69.3`、`GigaPose+GenFlow RGB-D 56.7`）。
+
+#### 可选零训练 RGB-D 扩展（`--use-depth`，官方 RGB-D 榜单核验中）
+
+**复用同一份纯 RGB ViT-L/16 权重、零 RGB-D 重训**（已登记 [BOP 方法页](https://bop.felk.cvut.cz/method_info/2080/)），仅在推理端开启 `--use-depth` 几何精修，即可将 BOP-Classic-Core 本地全量 7 集评测（5 官方 `test` + 2 公开 `val`）跃升至 **`84.96 AP_Core`**（`LM-O 80.7` / `T-LESS 83.7` / `TUD-L 96.7` / `IC-BIN 68.6` / `ITODD val 87.3` / `HB val 86.1` / `YCB-V 91.7`，`13.3 s/f`），在速度领先 2–14× 的同时逼近官方有训练 RGB-D 榜首阵营（`CIPE-6D++ 86.0`、`FRTPose-WAPR.v2 85.6`、`FreeZeV2.2 83.3`）。
 
 ---
 
 ## 发布计划
 
 - [x] 项目主页上线与 1080p 实测演示视频发布（13 个 BOP 数据集 + 手机单目追踪）
-- [ ] 完成 BOP Challenge 官方隐藏测试集提交与榜单核验
+- [x] 完成 BOP Challenge 纯 RGB 官方隐藏测试集登榜（BOP-Classic-Core **纯 RGB #1**、BOP-Industrial **全榜 #2 / XYZ-IBD 世界 #1**）
+- [ ] 完成 BOP Challenge 零训练 RGB-D 官方隐藏测试集榜单核验
 - [ ] 开源重构后的 `metric6d` 推理、评测与视频 Demo 工具链代码
 - [ ] 发布预训练 `Metric6D` ViT-L/16 权重及光追合成数据生成管线
 

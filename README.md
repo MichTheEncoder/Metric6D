@@ -6,6 +6,9 @@
 
 **English** | [简体中文](README_ZH.md)
 
+[![BOP-Classic-Core RGB: #1 (72.2 AP)](https://img.shields.io/badge/BOP--Classic--Core%20RGB-%231%20%2872.2%20AP%29-F5B041.svg)](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/bop-classic-core/None/)
+[![BOP-Industrial: #2 Overall (88.6 AP)](https://img.shields.io/badge/BOP--Industrial-%232%20Overall%20%2888.6%20AP%29-2ECC71.svg)](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/bop-industrial/None/)
+[![XYZ-IBD: #1 Overall (91.0 AP)](https://img.shields.io/badge/XYZ--IBD-%231%20Overall%20%2891.0%20AP%29-F5B041.svg)](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/xyz-ibd/None/)
 [![Code License: MIT](https://img.shields.io/badge/Code%20License-MIT-green.svg)](#license)
 [![Weights License: DINOv3](https://img.shields.io/badge/Weights-DINOv3%20License-blue.svg)](#license)
 [![Status: Preview](https://img.shields.io/badge/Release-Code%20%26%20Weights%20Coming%20Soon-orange.svg)](#release-roadmap)
@@ -16,7 +19,13 @@
 
 ---
 
-> **Release Status:** Official BOP Challenge benchmark evaluations are currently wrapping up. The refactored `metric6d` codebase, inference & video tracking CLI, and pretrained model weights will be released here shortly. Meanwhile, check out our live demo showcase below!
+## News & Official BOP Challenge Highlights
+
+> **Official Hidden-Test Results Live on [BOP Benchmark](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/bop-classic-core/None/) (`2026-12`):** Trained **exclusively on synthetic RGB renders** (zero BOP real images, zero `train_pbr`, zero depth sensor, zero per-object fine-tuning), **Metric6D** sets new pure-RGB records on the official BOP Challenge hidden test sets (*Model-based 6D Detection of Unseen Objects*):
+>
+> - **🥇 #1 Pure RGB on [BOP-Classic-Core](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/bop-classic-core/None/) (`72.2 AP_Core`):** **[Metric6D (RGB, Single-View)](https://bop.felk.cvut.cz/method_info/2077/)** tops the pure-RGB leaderboard across all 7 datasets — beating CoRL 2026 `3PTv2` (`70.2`, **`+2.0`**), CVPR 2026 `3PT-Pose` (`68.9`, **`+3.3`**), and the previous single-view RGB SOTA `Co-op` (`60.6`, **`+11.6`**). Using **strictly single-view RGB on all 7/7 datasets** (without multi-view `ITODD-MV`), it sweeps **#1 Single-View RGB on 7/7 datasets**, **#1 Pure RGB overall on 5/7 datasets** (`LM-O 73.1`, `TUD-L 85.1`, `IC-BIN 61.2`, `HB 84.0`, `YCB-V 70.4`), and even outperforms several **RGB-D** methods (`FreeZeV2 70.7`, `Co-op RGB-D 69.3`) with zero depth at `8.6 s/frame`.
+> - **🥇 World #1 Overall on [XYZ-IBD](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/xyz-ibd/None/) (`91.0 AP`) & 🥈 #2 Overall on [BOP-Industrial](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/bop-industrial/None/) (`88.6 AP_Industrial`):** **[Metric6D (RGB, Multi-View)](https://bop.felk.cvut.cz/method_info/2081/)** takes **#1 across all RGB & RGB-D methods on `XYZ-IBD`** (`91.0` vs. `3PTv2 90.2`, `3PT-Pose 81.6`, and top RGB-D `SAM-FP 76.5`) and **#2 overall on BOP-Industrial** (`IPD 97.5`, `XYZ-IBD 91.0`, `ITODD-MV 77.2`), surpassing CVPR 2026 `3PT-Pose` (`88.1`) and **every RGB-D method on the benchmark** — beating #1 RGB-D `FRTPose-WAPR.v2` (`83.4`) by **`+5.2 AP` at 5.0× faster speed**, `FreeZeV2.2` (`61.7`) by **`+26.9 AP`**, and `FoundationPose` (`49.5`) by **`+39.1 AP`**.
+> - **🚀 Open-Source Release Coming Soon:** The refactored `metric6d` codebase, inference & real-time video tracking CLI, and pretrained ViT-L/16 weights will be released here shortly. Meanwhile, explore our official leaderboard breakdowns and live 1080p demos below!
 
 ---
 
@@ -103,29 +112,63 @@ All videos below are generated directly from **unseen 3D CAD models** with **pur
 
 ---
 
-## Preliminary Benchmark Results
+## Official BOP Challenge Benchmark Results
 
-> *Note: Official hidden-test BOP Challenge evaluations are currently running. Local numbers below follow the official BOP evaluation protocol (`AP = (AP_MSSD + AP_MSPD) / 2` and millimeter macro-average `AP-mm` over 2–20 mm).*
+> All leaderboard scores below are **official hidden-test results** verified live on **[bop.felk.cvut.cz](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/bop-classic-core/None/)** under the **Model-based 6D Detection of Unseen Objects** track (`AP = (AP_MSSD + AP_MSPD) / 2`, reported in `%`; zero BOP real/PBR training images, zero target CAD overlap, zero per-object fine-tuning).
 
-### BOP-Industrial (Multi-View Pure RGB · Full Local `val`: 892 frames / 20,621 GT)
+### 1. BOP-Industrial — Official Hidden Test Set (`#2 Overall` · `#1 Overall on XYZ-IBD`)
 
-| Method | Modality | Views | **`AP_Industrial`** | `IPD` | `XYZ-IBD` | `ITODD-MV` | **`AP-mm`** *(IPD / XYZ / ITODD)* |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Metric6D (ViT-L/16)** *(local full `val`)* | **RGB** | Multi | **`90.69`** | `97.20` | `88.87` | `85.99` | **`83.96`** *(`91.87 / 80.49 / 79.52`)* |
+Live leaderboard: **[BOP-Industrial](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/bop-industrial/None/)** | Official entry: **[Metric6D (RGB, Multi-View)](https://bop.felk.cvut.cz/method_info/2081/)**
 
-### BOP-Classic-Core (Pure RGB · Unified Single-View, Zero Per-Dataset Tuning)
+| Rank | Method | Modality | Views | **`AP_Industrial`** | `IPD` | `XYZ-IBD` | `ITODD-MV` | Time |
+| :-: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `#1` | `3PTv2` *(CoRL 2026)* | RGB | Multi | `91.6` | `98.5` | `90.2` | `86.0` | `19.8 s` |
+| **`#2`** | **[Metric6D (RGB, Multi-View)](https://bop.felk.cvut.cz/method_info/2081/) (Ours)** | **RGB** | **Multi** | **`88.6`** | **`97.5`** | **`91.0` (#1)** | `77.2` | `32.6 s` |
+| `#3` | `3PT-Pose` *(CVPR 2026)* | RGB | Multi | `88.1` | `98.4` | `81.6` | `84.4` | `30.5 s` |
+| `#4` | `3PT-Pose-Industrial (IPT)` | RGB | Multi | `85.0` | `92.3` | `79.2` | `83.3` | `515.8 s` |
+| `#5` | `FRTPose-WAPR.v2 (Multi View)` *(RGB-D #1)* | RGB-D | Multi | `83.4` | `92.6` | `74.4` | `83.1` | `161.5 s` |
+| `#7` | `AlignPose` | RGB | Multi | `74.4` | `79.8` | `66.5` | `76.8` | — |
+| `#10` | `FreeZeV2.2` | RGB-D | Single | `61.7` | `43.9` | `63.6` | `77.5` | `16.8 s` |
+| `#13` | `SAM-6D (SAM)` | RGB-D | Single | `52.9` | `41.5` | `57.8` | `59.5` | `2.9 s` |
+| `#15` | `FoundationPose (CNOS-SAM)` | RGB-D | Single | `49.5` | `40.8` | `56.4` | `51.2` | `21.8 s` |
 
-| Setting | Modality | `AP_Core` *(7 sets)* | `LM-O` *(test)* | `T-LESS` *(test)* | `TUD-L` *(test)* | `IC-BIN` *(test)* | `ITODD` *(val)* | `HB` *(val)* | `YCB-V` *(test)* | Time |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Metric6D (Pure RGB)** | RGB | **`68.99`** *(MV `71.29`)* | `72.33` | `72.42` | `84.20` | `32.50` | `69.86` *(MV `85.99`)* | `83.45` | `68.15` | `6.1 s/f` |
-| **Metric6D (`--use-depth`, Zero-Training)** *(paired 264f subset)* | RGB-D | **`85.71`** | `78.79` | `86.94` | `96.07` | `72.92` | `85.34` | `92.26` | `87.66` | `13.6 s/f` |
+- **World #1 on `XYZ-IBD` (`91.0 AP`, `91.3 MSSD` / `90.8 MSPD`):** Surpasses every RGB and RGB-D submission on the official hidden test set (`+0.8` over `3PTv2`, `+9.4` over `3PT-Pose`, `+14.5` over top RGB-D `SAM-FP 76.5`, `+16.6` over `FRTPose-WAPR.v2`).
+- **Pure RGB Outperforms Every RGB-D Method:** Beats the #1 RGB-D system `FRTPose-WAPR.v2 (Multi View)` by **`+5.2 AP`** while running **5.0× faster** (`32.6 s` vs. `161.5 s`), and outperforms `FreeZeV2.2` (`+26.9 AP`) and `FoundationPose` (`+39.1 AP`) without using depth sensors.
+- **Millimeter-Level Precision (`AP-mm`, 2–20 mm):** On the full local BOP-Industrial `val` set (892 frames / 20,621 GT), the same weights achieve **`83.96 AP-mm`** (`IPD 91.87` / `XYZ-IBD 80.49` / `ITODD-MV 79.52`) and `90.69 AP_Industrial`.
+
+---
+
+### 2. BOP-Classic-Core — Official Hidden Test Set (`#1 Pure RGB` · `7/7 Single-View RGB Sweep`)
+
+Live leaderboard: **[BOP-Classic-Core](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/bop-classic-core/None/)** | Official entry: **[Metric6D (RGB, Single-View)](https://bop.felk.cvut.cz/method_info/2077/)**
+
+| RGB Rank | Method | Modality | Views | **`AP_Core`** | `LM-O` | `T-LESS` | `TUD-L` | `IC-BIN` | `ITODD` | `HB` | `YCB-V` | Time |
+| :-: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`#1`** | **[Metric6D (RGB, Single-View)](https://bop.felk.cvut.cz/method_info/2077/) (Ours)** | **RGB** | **Single** | **`72.2`** | **`73.1` (#1)** | `73.9` *(SV #1)* | **`85.1` (#1)** | **`61.2` (#1)** | `57.5` *(SV #1)* | **`84.0` (#1)** | **`70.4` (#1)** | **`8.6 s`** |
+| `#2` | `3PTv2` *(CoRL 2026)* | RGB | Multi<sup>†</sup> | `70.2` | `66.4` | `68.4` | `78.0` | `49.3` | `86.0`<sup>†</sup> | `77.2` | `66.1` | — |
+| `#3` | `3PT-Pose` *(CVPR 2026)* | RGB | Multi<sup>†</sup> | `68.9` | `64.2` | **`77.5`** | `71.8` | `37.1` | `84.4`<sup>†</sup> | `79.6` | `67.5` | `9.0 s` |
+| `#4` | `Co-op (F3DT2D, 5 Hypo)` | RGB | Single | `60.6` | `63.7` | `61.6` | `65.8` | `46.7` | `50.4` | `73.2` | `62.6` | `8.7 s` |
+| `#5` | `Co-op (CNOS, 1 Hypo)` | RGB | Single | `57.7` | `61.5` | `58.8` | `64.1` | `40.9` | `46.5` | `72.7` | `59.2` | `6.4 s` |
+| `#6` | `GigaPose+GenFlow (5 Hypo)` | RGB | Single | `57.5` | `59.7` | `56.5` | `68.8` | `43.9` | `42.5` | `70.7` | `60.7` | `15.5 s` |
+| `#9` | `GigaPose + GenFlow` | RGB | Single | `50.4` | `55.4` | `43.6` | `60.8` | `35.3` | `36.7` | `66.8` | `54.6` | `4.7 s` |
+| *ref* | *`FreeZeV2 (SAM6D, Coarse-to-Fine)`* | *RGB-D* | *Single* | *`70.7`* | *`74.3`* | *`60.1`* | *`90.2`* | *`53.1`* | *`57.3`* | *`74.1`* | *`85.8`* | *`12.9 s`* |
+| *ref* | *`Co-op (F3DT2D, Coarse, RGBD)`* | *RGB-D* | *Single* | *`69.3`* | *`69.8`* | *`62.0`* | *`84.1`* | *`56.4`* | *`57.6`* | *`74.6`* | *`80.8`* | *`0.9 s`* |
+
+- **New Pure-RGB SOTA with Strictly Single-View Input:** <sup>†</sup>Whereas `3PTv2` (`70.2`) and `3PT-Pose` (`68.9`) leverage multi-view `ITODD-MV` (`86.0` / `84.4`) on the `ITODD` column, **Metric6D** uses **strict single-view RGB on all 7 datasets** yet still wins **#1 Pure RGB overall (`72.2`)** — leading `3PTv2` by **`+7.05 AP`** on average across the 6 single-view datasets (`74.62` vs. `67.57`) and outperforming the prior strict single-view RGB #1 `Co-op` by **`+11.6 AP`**!
+- **7/7 Single-View RGB Clean Sweep & 5/7 Overall RGB #1:** Ranks **#1 Single-View RGB on every single Classic-Core dataset** (`LM-O`, `T-LESS`, `TUD-L`, `IC-BIN`, `ITODD`, `HB`, `YCB-V`), and **#1 Pure RGB overall** on `LM-O` (`+6.7` vs. `3PTv2`), `TUD-L` (`+7.1`), `IC-BIN` (`+11.9` vs. `3PTv2`, `+24.1` vs. `3PT-Pose`), `HB` (`+4.4` vs. `3PT-Pose`), and `YCB-V` (`+2.9` vs. `3PT-Pose`).
+- **Depth-Free Beats RGB-D Baselines:** Pure-RGB Metric6D (`72.2`, `8.6 s/f`) surpasses multiple RGB-D methods on the official leaderboard (`FreeZeV2 Coarse-to-Fine` `70.7`, `Co-op RGB-D` `69.3`, `GigaPose+GenFlow RGB-D` `56.7`).
+
+#### Optional Zero-Training RGB-D Extension (`--use-depth`, Official BOP Test Verification Pending)
+
+Using the **exact same pure-RGB ViT-L/16 weights** with zero RGB-D retraining ([registered BOP entry](https://bop.felk.cvut.cz/method_info/2080/)), adding test-time geometric depth refinement (`--use-depth`) boosts local full-dataset evaluation across BOP-Classic-Core (5 official `test` + 2 public `val` sets) to **`84.96 AP_Core`** (`LM-O 80.7` / `T-LESS 83.7` / `TUD-L 96.7` / `IC-BIN 68.6` / `ITODD val 87.3` / `HB val 86.1` / `YCB-V 91.7`, `13.3 s/f`), closely tracking top trained RGB-D systems (`CIPE-6D++ 86.0`, `FRTPose-WAPR.v2 85.6`, `FreeZeV2.2 83.3`) at 2–14× lower runtime.
 
 ---
 
 ## Release Roadmap
 
 - [x] Project launch & 1080p demo showcase (13 BOP datasets + handheld smartphone tracking)
-- [ ] Complete official BOP Challenge hidden-test leaderboard submissions
+- [x] Official BOP Challenge Pure-RGB hidden-test leaderboard submissions (**#1 RGB** on BOP-Classic-Core, **#2 Overall / #1 XYZ-IBD** on BOP-Industrial)
+- [ ] Complete official BOP Challenge zero-training RGB-D leaderboard verification
 - [ ] Release refactored `metric6d` inference, evaluation & video demo codebase
 - [ ] Release pretrained `Metric6D` ViT-L/16 checkpoints and synthetic data generation pipeline
 
