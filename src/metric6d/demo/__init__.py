@@ -1,0 +1,66 @@
+"""Cinema-grade 6DoF pose visualization, 3D orbit reveal, and video tracking demo toolkit."""
+
+from .hud import (
+    draw_cad_pip_card,
+    draw_glass_pill,
+    draw_stage_caption,
+    draw_telemetry_hud,
+    render_title_card,
+)
+from .renderer import (
+    DEMO_PALETTE,
+    CompositeFrame,
+    SceneObject,
+    VideoWriter,
+    compose_detection_seg,
+    compose_pose_overlay,
+    compose_split_wipe,
+    compose_studio_3d,
+    fit_to_canvas,
+    load_demo_mesh,
+    orbit_camera_transform,
+    render_cad_turntable_card,
+    render_scene_composite,
+    smoothstep,
+)
+from .tracker import (
+    SE3Smoother,
+    TrackState,
+    VideoPoseTracker,
+    align_twist_to_prior,
+    decompose_swing_twist,
+    estimate_intrinsics,
+    iter_video_frames,
+    load_refiner_checkpoint,
+)
+
+__all__ = [
+    "CompositeFrame",
+    "DEMO_PALETTE",
+    "SE3Smoother",
+    "SceneObject",
+    "TrackState",
+    "VideoPoseTracker",
+    "VideoWriter",
+    "align_twist_to_prior",
+    "compose_detection_seg",
+    "compose_pose_overlay",
+    "compose_split_wipe",
+    "compose_studio_3d",
+    "decompose_swing_twist",
+    "draw_cad_pip_card",
+    "draw_glass_pill",
+    "draw_stage_caption",
+    "draw_telemetry_hud",
+    "estimate_intrinsics",
+    "fit_to_canvas",
+    "iter_video_frames",
+    "load_demo_mesh",
+    "load_refiner_checkpoint",
+    "orbit_camera_transform",
+    "render_cad_turntable_card",
+    "render_scene_composite",
+    "render_title_card",
+    "smoothstep",
+]
+

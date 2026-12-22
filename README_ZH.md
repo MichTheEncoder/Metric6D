@@ -11,7 +11,7 @@
 [![XYZ-IBD: #1 Overall (91.0 AP)](https://img.shields.io/badge/XYZ--IBD-%231%20Overall%20%2891.0%20AP%29-F5B041.svg)](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/xyz-ibd/None/)
 [![Code License: MIT](https://img.shields.io/badge/Code%20License-MIT-green.svg)](#开源协议)
 [![Weights License: DINOv3](https://img.shields.io/badge/Weights-DINOv3%20License-blue.svg)](#开源协议)
-[![Status: Preview](https://img.shields.io/badge/Release-Code%20%26%20Weights%20Coming%20Soon-orange.svg)](#发布计划)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](#安装与环境配置)
 
 *基于任意未见 3D CAD 模型的零样本 6DoF 物体位姿估计与单目视频实时追踪系统，覆盖工业密集料箱与日常桌面场景——仅需纯 RGB 输入（单视图 / 多视图），并可选零训练 RGB-D 几何精修。*
 
@@ -25,7 +25,7 @@
 >
 > - **🥇 [BOP-Classic-Core](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/bop-classic-core/None/) 纯 RGB 总榜第一（`72.2 AP_Core`）：** **[Metric6D（单视图纯 RGB）](https://bop.felk.cvut.cz/method_info/2077/)** 在全部 7 个经典数据集上**严格仅用单视图 RGB**（未使用多视图 `ITODD-MV`），仍登顶纯 RGB 总榜 **#1**，反超 CoRL 2026 `3PTv2`（`70.2`，**`+2.0`**）、CVPR 2026 `3PT-Pose`（`68.9`，**`+3.3`**），并大幅领先此前单视图纯 RGB 榜首 `Co-op`（`60.6`，**`+11.6`**）！横扫 **7/7 全集单视图纯 RGB 第一**与 **5/7 纯 RGB 总榜第一**（`LM-O 73.1`、`TUD-L 85.1`、`IC-BIN 61.2`、`HB 84.0`、`YCB-V 70.4`），纯 RGB 即可反超多款 **RGB-D** 方法（`FreeZeV2 70.7`、`Co-op RGB-D 69.3`），单帧均耗仅 `8.6 s`。
 > - **🥇 [XYZ-IBD](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/xyz-ibd/None/) 全榜世界第一（`91.0 AP`）& 🥈 [BOP-Industrial](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/bop-industrial/None/) 总榜第二（`88.6 AP_Industrial`）：** **[Metric6D（多视图纯 RGB）](https://bop.felk.cvut.cz/method_info/2081/)** 在高反光工业密集料箱基准 **`XYZ-IBD` 斩获全模态（含 RGB 与 RGB-D）世界 #1**（`91.0` vs. `3PTv2 90.2`、`3PT-Pose 81.6`、最强 RGB-D `SAM-FP 76.5`），工业总榜位列**全榜 #2**（`IPD 97.5`、`XYZ-IBD 91.0`、`ITODD-MV 77.2`），超越 CVPR 2026 `3PT-Pose`（`88.1`）并**力压榜单全部 RGB-D 方案**——超 RGB-D 第一 `FRTPose-WAPR.v2`（`83.4`）**`+5.2 AP` 且提速 5.0×**，超 `FreeZeV2.2` **`+26.9 AP`**，超 `FoundationPose` **`+39.1 AP`**！
-> - **🚀 开源预告：** 重构后的 `metric6d` 代码库、推理与视频实时追踪 CLI 以及预训练 ViT-L/16 权重将于近期正式开源，欢迎先查看下方官方榜单详情与 1080p 实测演示视频！
+> - **📦 推理与评测代码现已开源：** 统一的 `metric6d` 网络架构、BOP 单视图 / 多视图 / 零训练 RGB-D 官方复现流程、手机单目视频追踪 Demo CLI 以及与官方榜单比特级一致的 `Metric6D.pt` 纯推理权重（`1.43 GB`）使用说明见下方。
 
 ---
 
@@ -164,13 +164,156 @@
 
 ---
 
+## 安装与环境配置
+
+### 1. 基础环境与依赖
+
+Metric6D 依赖 **Python >= 3.10**、**PyTorch（CUDA）** 以及用于 GPU 可微光栅化渲染的 **[`nvdiffrast`](https://github.com/NVlabs/nvdiffrast)**：
+
+```bash
+git clone https://github.com/gaoxiang12/Metric6D.git
+cd Metric6D
+
+# 1. 安装与本机 CUDA 匹配的 PyTorch（如 CUDA 12.x）
+pip install torch torchvision
+
+# 2. 安装 nvdiffrast（需要 CUDA toolkit 与 ninja）
+pip install --no-build-isolation git+https://github.com/NVlabs/nvdiffrast.git
+
+# 3. 以可编辑模式安装 metric6d
+pip install -e .
+```
+
+### 2. 模型权重与冻结前端放置
+
+将 `Metric6D.pt` 纯推理权重及冻结前端基础模型按如下目录放置（详见 [weights/README.md](weights/README.md)）：
+
+```text
+Metric6D/
+├── weights/
+│   ├── Metric6D.pt                      # Metric6D ViT-L/16 纯推理权重（1.43 GB，FP32）
+│   └── Metric6D.pt.sha256               # 官方 SHA-256 校验文件
+├── pretrained/
+│   ├── dinov3-vitl16-pretrain-lvd1689m/ # 冻结 DINOv3 ViT-L/16（用于前端 CAD 检索）
+│   └── sam3/                            # 冻结 SAM 3（用于零样本前景掩码提议）
+└── datasets/                            # BOP 评测数据集（lmo, tless, ipd, xyzibd, itoddmv 等）
+```
+
+- **Metric6D 权重校验（`Metric6D.pt`，`1.43 GB`）：** 可执行 `(cd weights && sha256sum -c Metric6D.pt.sha256)` 校验完整性（官方 SHA-256：`bdd4dfc0e968d16676d66bfc804eb6ed352da91478cd54550cecc7f9d60380a5`）。
+- **自定义路径环境变量：** 可随时通过 `METRIC6D_WEIGHTS`、`METRIC6D_PRETRAINED_DIR`、`METRIC6D_SAM3_DIR` 与 `METRIC6D_DATASETS_DIR` 指定外部目录。
+
+---
+
+## 官方 BOP Challenge 榜单结果一键复现
+
+上方榜单中的全部官方结果均基于同一份 `weights/Metric6D.pt` 权重与 [configs/](configs/) 中的标准预设配置直接复现：
+
+### 1. BOP-Classic-Core · 纯 RGB 总榜 #1（`72.2 AP_Core`，严格单视图）
+
+```bash
+# 单集评测示例（如 LM-O 官方 test 集）
+python tools/eval_bop.py \
+  --preset configs/bop_classic_rgb.yaml \
+  --dataset lmo --split test \
+  --weights weights/Metric6D.pt \
+  --sha256 weights/Metric6D.pt.sha256 \
+  --run-name Metric6D_lmo-test
+
+# 全 7 集批量复现 + BOP 官方格式合规校验
+METRIC6D_DATASETS_DIR=/path/to/bop_datasets bash scripts/eval_bop_classic_rgb.sh
+```
+
+### 2. BOP-Industrial · 全榜 #2（`88.6 AP`）& `XYZ-IBD` 世界 #1（`91.0 AP`）
+
+```bash
+# 单集评测示例（如 XYZ-IBD 官方 test 集，多视图纯 RGB）
+python tools/eval_bop.py \
+  --preset configs/bop_industrial_rgb.yaml \
+  --dataset xyzibd --split test \
+  --weights weights/Metric6D.pt \
+  --run-name Metric6D_xyzibd-test
+
+# 工业 3 集批量复现 + BOP 官方格式合规校验
+METRIC6D_DATASETS_DIR=/path/to/bop_datasets bash scripts/eval_bop_industrial_rgb.sh
+```
+
+### 3. BOP-Classic-Core · 零训练 RGB-D 扩展（`--use-depth`，复用同一份纯 RGB 权重）
+
+```bash
+# 100% 数据集无关统一配置（覆盖全部 7 个经典数据集）
+python tools/eval_bop.py \
+  --preset configs/bop_classic_rgbd.yaml \
+  --dataset ycbv --split test \
+  --weights weights/Metric6D.pt \
+  --run-name Metric6D-RGBD_ycbv-test
+
+# 全 7 集批量复现
+METRIC6D_DATASETS_DIR=/path/to/bop_datasets bash scripts/eval_bop_classic_rgbd.sh
+```
+
+> **多卡分片加速与提交校验：** 可在多张 GPU 上传入 `--num-shards N --shard-index i --skip-metrics` 并行推理，再用 `python tools/merge_bop_shards.py` 合并计算全集 AP，并通过 `python tools/validate_bop_submission.py <csv_or_zip>` 校验 BOP24/25 提交规范。
+
+---
+
+## 快速体验：手机单目视频追踪与 360° 空间环绕 Demo
+
+支持对任意手机实拍视频/照片 + 未见 3D CAD 网格（`.glb` / `.obj` / `.ply` / `.stl`；米制模型加 `--mesh-scale 1000 --center-mesh`）一键运行零样本 6DoF 追踪与渲染：
+
+```bash
+# 1. 手机单目高速手持 6DoF 追踪 + 1080p 实时 3D 数字孪生
+python tools/video_demo.py track \
+  --video my_object.mp4 \
+  --meshes object.glb --mesh-scale 1000 --center-mesh \
+  --fov-deg 41 --prompts bottle "tea bottle" object \
+  --fast-motion --layout dual_twin \
+  --weights weights/Metric6D.pt \
+  --output result/my_object_dual_twin.mp4
+
+# 2. 单张实拍照片无深度 360° 空间环绕揭秘
+python tools/video_demo.py orbit \
+  --image desk.jpg --meshes object.glb --mesh-scale 1000 --center-mesh \
+  --fov-deg 65 --orbit-mode full360 \
+  --weights weights/Metric6D.pt \
+  --output result/desk_orbit.mp4
+```
+
+### Python API 示例
+
+```python
+from metric6d import Metric6DPipeline, load_metric6d
+
+model, cfg, step = load_metric6d("weights/Metric6D.pt", device="cuda")
+```
+
+### 仓库结构总览
+
+```text
+Metric6D/
+├── configs/                 # BOP 官方复现预设（Classic 纯 RGB、Industrial 多视图 RGB、零训练 RGB-D）
+├── scripts/                 # BOP 全集一键复现脚本
+├── src/metric6d/
+│   ├── backbones/           # DINOv3 视觉骨干（支持内置配置构建及 HF/ModelScope/本地加载）
+│   ├── detector/            # 零样本 SAM 3 + DINOv3 前端、CAD 模板库与 3D NMS
+│   ├── objgen/              # 多视图极线三角化、单视图 3D 抬升与 SO(3) 模板采样
+│   ├── refiner/             # Metric6D 核心网络、权重加载、密集对应精修、MV-PnP、复核器与零训练 RGB-D
+│   ├── renderer/            # 真 UV 纹理 GPU 可微光栅化渲染器（nvdiffrast）与 CPU 参考渲染器
+│   ├── pipeline/            # 单视图 / 多视图一体化 Metric6DPipeline
+│   ├── eval/                # BOP 数据集加载器（含 12-bit TIFF 修复）与 MSSD/MSPD/AP/AP-mm 指标
+│   └── demo/                # 实时单目视频 Detect-and-Track 与 3D 数字孪生渲染引擎
+├── tools/                   # eval_bop.py、merge_bop_shards.py、score_bop_csv.py、validate_bop_submission.py、video_demo.py
+├── tests/                   # 核心单元测试（运行 `pytest -q tests/`）
+└── weights/                 # Metric6D.pt 权重说明与官方 SHA-256 校验文件
+```
+
+---
+
 ## 发布计划
 
 - [x] 项目主页上线与 1080p 实测演示视频发布（13 个 BOP 数据集 + 手机单目追踪）
 - [x] 完成 BOP Challenge 纯 RGB 官方隐藏测试集登榜（BOP-Classic-Core **纯 RGB #1**、BOP-Industrial **全榜 #2 / XYZ-IBD 世界 #1**）
-- [ ] 完成 BOP Challenge 零训练 RGB-D 官方隐藏测试集榜单核验
-- [ ] 开源重构后的 `metric6d` 推理、评测与视频 Demo 工具链代码
-- [ ] 发布预训练 `Metric6D` ViT-L/16 权重及光追合成数据生成管线
+- [x] 开源 `metric6d` 核心网络架构、BOP 可复现评测流程、零训练 RGB-D 与视频追踪 Demo CLI
+- [x] 导出并校验与官方榜单比特级一致的 `Metric6D.pt` 纯推理权重（`1.43 GB`）
+- [ ] 发布公开权重下载镜像并完成 BOP Challenge 零训练 RGB-D 官方榜单核验
 
 ---
 

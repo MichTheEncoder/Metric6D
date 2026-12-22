@@ -1,13 +1,13 @@
-# Private / machine-specific configs & internal workspace notes
+# Local datasets, pretrained weights, checkpoints, and run outputs
 .local/
 .cache/
-agent.md
-paper/
-
-# Local datasets, pretrained weights, checkpoints, and run outputs
+data/
+datasets/
+pretrained/
 playground/
 result/
-data/
+results/
+outputs/
 
 # Python / build / test / tooling artifacts
 __pycache__/
@@ -33,7 +33,6 @@ venv/
 *.onnx
 *.engine
 *.trt
-mobileclip2_*.ts
 *.tar
 *.tar.gz
 *.tgz
@@ -50,8 +49,7 @@ mobileclip2_*.ts
 *.gltf
 *.stl
 
-# Experiment tracking, logs, and editor/OS files
-wandb/
+# Logs and editor/OS files
 *.log
 *.tmp
 .DS_Store

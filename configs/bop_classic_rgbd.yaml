@@ -1,0 +1,23 @@
+# Metric6D (RGB-D, Single-View) — Zero-Training RGB-D Extension (--use-depth, 84.96 local AP_Core)
+# Official BOP method page: https://bop.felk.cvut.cz/method_info/2080/
+# 100% dataset-agnostic unified preset using the exact same pure-RGB Metric6D.pt weights.
+defaults:
+  views: single
+  sam3_frontend: true
+  use_depth: true
+  sam3_prompt_mode: unified
+  sam3_cls_spatial_weight: 0.0
+  sam3_rot_spatial_weight: 0.35
+  num_templates: 600
+  top_k: 12
+  num_refine_iters: 3
+  prune_ratio: 0.67
+  ransac_thresh_crop_px: 4.0
+  fast_refine: true
+  post_pnp_rescore: true
+  check_180_flips: true
+  inject_flips: true
+  early_stop_logit: -6.0
+  max_poses_per_image: 100
+
+datasets: {}

@@ -1,0 +1,115 @@
+"""Synthetic metric pose tests with independent cameras and gross mismatches."""
+
+import numpy as np
+import pytest
+
+pytest.importorskip("cv2")
+Rotation = pytest.importorskip("scipy.spatial.transform").Rotation
+
+from metric6d.refiner import mv_pnp, solve_mv_pnp, solve_pnp_single
+
+
+@pytest.mark.parametrize("n_views", [1, 4])
+@pytest.mark.parametrize("backend", ["opencv", "poselib"])
+def test_metric_pose(n_views, backend, monkeypatch):
+    if backend == "opencv":
+        monkeypatch.setattr(mv_pnp, "poselib", None)
+    elif mv_pnp.poselib is None:
+        pytest.skip("PoseLib not installed")
+    else:
+        # A binding mismatch must not silently turn this into a fallback test.
+        monkeypatch.setattr(mv_pnp, "_opencv_seed", lambda *_: None)
+
+    rng = np.random.default_rng(315)
+    R = Rotation.from_rotvec([0.21, -0.32, 0.45]).as_matrix()
+    t = np.array([34.0, -41.0, 750.0])  # mm
+    uv, xyz, intrinsics, extrinsics = [], [], [], []
+    for i in range(n_views):
+        K = np.array([[1320 + i * 30, 0, 630], [0, 1290, 505], [0, 0, 1.0]])
+        T = np.eye(4)
+        T[:3, :3] = Rotation.from_rotvec([0.03 * i, 0.1 * i, -0.07 * i]).as_matrix()
+        T[:3, 3] = [-88 * i, 24 * i, 13 * i]
+        X = rng.uniform(-60, 60, (200, 3))
+        cam = (X @ R.T + t) @ T[:3, :3].T + T[:3, 3]
+        p = cam @ K.T
+        pixels = p[:, :2] / p[:, 2:] + rng.normal(0, 0.35, (len(X), 2))
+        pixels[::5] += rng.uniform(30, 200, (40, 2))
+        uv.append(pixels)
+        xyz.append(X)
+        intrinsics.append(K)
+        extrinsics.append(T)
+
+    if n_views == 1:
+        result = solve_pnp_single(uv[0], xyz[0], intrinsics[0])
+    else:
+        result = solve_mv_pnp(uv, xyz, intrinsics, extrinsics)
+    assert result.success
+    assert result.num_inliers == n_views * 160
+    np.testing.assert_array_equal(result.inlier_mask, np.arange(200 * n_views) % 5 != 0)
+    assert result.reproj_error_px < 0.6
+    assert np.linalg.norm(result.t - t) < 0.5
+    assert np.rad2deg(Rotation.from_matrix(result.R @ R.T).magnitude()) < 0.5
+
+
+def test_invalid_matches_keep_initial_pose():
+    t = np.array([0, 0, 600])
+    R = np.eye(3)
+    pixels = np.ones((6, 2))
+    pixels[1, 0] = np.nan
+    result = solve_pnp_single(pixels, np.ones((6, 3)), np.eye(3), R, t)
+    assert not result.success and result.num_inliers == 0
+    np.testing.assert_array_equal(result.R, R)
+    np.testing.assert_array_equal(result.t, t)
+    assert len(result.inlier_mask) == 6 and not result.inlier_mask.any()
+    assert not solve_mv_pnp([], [], [], []).success
+
+
+def test_nonidentity_single_rig_camera_and_empty_view():
+    T = np.eye(4)
+    T[:3, :3] = Rotation.from_euler("z", 20, degrees=True).as_matrix()
+    T[:3, 3] = [30, 17, 600]
+    K = np.diag([900.0, 900, 1])
+    X = np.random.default_rng(1).normal(size=(35, 3)) * 50
+    uvz = (X @ T[:3, :3].T + T[:3, 3]) @ K.T
+    uv = uvz[:, :2] / uvz[:, 2:]
+    uv[2] = np.nan
+    result = solve_mv_pnp([[], uv], [[], X], [K, K], [np.eye(4), T])
+    assert result.success and not result.inlier_mask[2]
+    np.testing.assert_allclose(result.R, np.eye(3), atol=1e-6)
+    np.testing.assert_allclose(result.t, 0, atol=1e-6)
+
+
+def test_sparse_rig_without_poselib(monkeypatch):
+    """Two correspondences per view cannot initialize any individual camera."""
+    monkeypatch.setattr(mv_pnp, "poselib", None)
+    rng = np.random.default_rng(37)
+    xyz = rng.normal(size=(4, 2, 3)) * 50
+    K = np.diag([1100.0, 1100.0, 1.0])
+    Ts = np.tile(np.eye(4), (4, 1, 1))
+    Ts[:, :3, 3] = rng.normal(size=(4, 3)) * 100
+    R = Rotation.from_rotvec([0.3, -0.6, 0.4]).as_matrix()
+    t = np.array([40.0, 20.0, 650.0])
+    pixels = (xyz @ R.T + t + Ts[:, None, :3, 3]) @ K.T
+    uv = pixels[..., :2] / pixels[..., 2:] + rng.normal(0, 0.05, (4, 2, 2))
+    result = solve_mv_pnp(uv, xyz, [K] * 4, Ts)
+    assert result.success and result.num_inliers == 8
+    assert np.linalg.norm(result.t - t) < 0.5
+    assert np.rad2deg(Rotation.from_matrix(result.R @ R.T).magnitude()) < 0.5
+
+
+def test_incompatible_poselib_falls_back(monkeypatch):
+    class IncompatibleBinding:
+        @staticmethod
+        def estimate_absolute_pose(uv, xyz, camera, options, bundle):
+            assert camera["model"] == "PINHOLE"
+            assert camera["params"] == [1000.0, 990.0, 320.0, 240.0]
+            raise TypeError("Unsupported camera binding")
+
+    monkeypatch.setattr(mv_pnp, "poselib", IncompatibleBinding)
+    K = np.array([[1000.0, 0, 320], [0, 990.0, 240], [0, 0, 1.0]])
+    X = np.random.default_rng(44).uniform(-50, 50, (25, 3))
+    t = np.array([10.0, 15.0, 600.0])
+    p = (X + t) @ K.T
+    result = solve_pnp_single(p[:, :2] / p[:, 2:], X, K)
+    assert result.success
+    np.testing.assert_allclose(result.t, t, atol=1e-6)

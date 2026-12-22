@@ -1,0 +1,44 @@
+# Metric6D (RGB, Multi-View) — Official BOP-Industrial #2 Overall (88.6 AP) & #1 on XYZ-IBD (91.0 AP)
+# Official BOP method page: https://bop.felk.cvut.cz/method_info/2081/
+defaults:
+  views: multi
+  sam3_frontend: true
+  sam3_prompt_mode: industrial
+  sam3_max_props: 120
+  sam3_prop_thresh: 0.14
+  sam3_prop_nms_iou: 0.70
+  sam3_cls_spatial_weight: 0.20
+  sam3_rot_spatial_weight: 0.55
+  sam3_same_class_nms: oriented
+  sam3_polish_size: 320
+  sam3_dice_score: true
+  objgen_ray_dist_ratio: 0.25
+  objgen_nms_3d_ratio: 0.0
+  min_views: 3
+  num_templates: 600
+  top_k: 12
+  num_refine_iters: 3
+  prune_ratio: 0.67
+  fallback_two_view_cap: 4
+  fallback_top_k: 6
+  ransac_thresh_crop_px: 4.0
+  fast_refine: true
+  post_pnp_rescore: true
+  check_180_flips: true
+  inject_flips: true
+  early_stop_logit: -6.0
+
+datasets:
+  ipd:
+    fallback_two_view_cap: 4
+    max_poses_per_image: 100
+  xyzibd:
+    fallback_two_view_cap: 8
+    max_poses_per_image: 200
+  itoddmv:
+    sam3_cls_spatial_weight: 0.0
+    sam3_rot_spatial_weight: 0.35
+    sam3_top2_tie_ratio: 0.88
+    sam3_max_cads_per_prop: 3
+    fallback_two_view_cap: 16
+    max_poses_per_image: 100

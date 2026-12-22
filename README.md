@@ -11,7 +11,7 @@
 [![XYZ-IBD: #1 Overall (91.0 AP)](https://img.shields.io/badge/XYZ--IBD-%231%20Overall%20%2891.0%20AP%29-F5B041.svg)](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/xyz-ibd/None/)
 [![Code License: MIT](https://img.shields.io/badge/Code%20License-MIT-green.svg)](#license)
 [![Weights License: DINOv3](https://img.shields.io/badge/Weights-DINOv3%20License-blue.svg)](#license)
-[![Status: Preview](https://img.shields.io/badge/Release-Code%20%26%20Weights%20Coming%20Soon-orange.svg)](#release-roadmap)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](#installation)
 
 *Zero-shot CAD-conditioned 6DoF pose estimation and monocular video tracking across industrial bin-picking and everyday tabletop scenes — from pure RGB (single-view / multi-view), with optional zero-training RGB-D refinement.*
 
@@ -25,7 +25,7 @@
 >
 > - **🥇 #1 Pure RGB on [BOP-Classic-Core](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/bop-classic-core/None/) (`72.2 AP_Core`):** **[Metric6D (RGB, Single-View)](https://bop.felk.cvut.cz/method_info/2077/)** tops the pure-RGB leaderboard across all 7 datasets — beating CoRL 2026 `3PTv2` (`70.2`, **`+2.0`**), CVPR 2026 `3PT-Pose` (`68.9`, **`+3.3`**), and the previous single-view RGB SOTA `Co-op` (`60.6`, **`+11.6`**). Using **strictly single-view RGB on all 7/7 datasets** (without multi-view `ITODD-MV`), it sweeps **#1 Single-View RGB on 7/7 datasets**, **#1 Pure RGB overall on 5/7 datasets** (`LM-O 73.1`, `TUD-L 85.1`, `IC-BIN 61.2`, `HB 84.0`, `YCB-V 70.4`), and even outperforms several **RGB-D** methods (`FreeZeV2 70.7`, `Co-op RGB-D 69.3`) with zero depth at `8.6 s/frame`.
 > - **🥇 World #1 Overall on [XYZ-IBD](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/xyz-ibd/None/) (`91.0 AP`) & 🥈 #2 Overall on [BOP-Industrial](https://bop.felk.cvut.cz/leaderboards/pose-detection-unseen-bop24/bop-industrial/None/) (`88.6 AP_Industrial`):** **[Metric6D (RGB, Multi-View)](https://bop.felk.cvut.cz/method_info/2081/)** takes **#1 across all RGB & RGB-D methods on `XYZ-IBD`** (`91.0` vs. `3PTv2 90.2`, `3PT-Pose 81.6`, and top RGB-D `SAM-FP 76.5`) and **#2 overall on BOP-Industrial** (`IPD 97.5`, `XYZ-IBD 91.0`, `ITODD-MV 77.2`), surpassing CVPR 2026 `3PT-Pose` (`88.1`) and **every RGB-D method on the benchmark** — beating #1 RGB-D `FRTPose-WAPR.v2` (`83.4`) by **`+5.2 AP` at 5.0× faster speed**, `FreeZeV2.2` (`61.7`) by **`+26.9 AP`**, and `FoundationPose` (`49.5`) by **`+39.1 AP`**.
-> - **🚀 Open-Source Release Coming Soon:** The refactored `metric6d` codebase, inference & real-time video tracking CLI, and pretrained ViT-L/16 weights will be released here shortly. Meanwhile, explore our official leaderboard breakdowns and live 1080p demos below!
+> - **📦 Open-Source Inference & Evaluation Release:** The unified `metric6d` network architecture, BOP single-view / multi-view / zero-training RGB-D reproduction pipeline, real-time monocular video tracking CLI, and exact `Metric6D.pt` inference weights (`1.43 GB`, bit-for-bit identical to the BOP leaderboard submissions) are available below.
 
 ---
 
@@ -164,13 +164,156 @@ Using the **exact same pure-RGB ViT-L/16 weights** with zero RGB-D retraining ([
 
 ---
 
+## Installation
+
+### 1. Environment & Dependencies
+
+Metric6D requires **Python >= 3.10**, **PyTorch (CUDA)**, and **[`nvdiffrast`](https://github.com/NVlabs/nvdiffrast)** for GPU differentiable rendering:
+
+```bash
+git clone https://github.com/gaoxiang12/Metric6D.git
+cd Metric6D
+
+# 1. Install PyTorch with CUDA matching your driver (e.g. CUDA 12.x)
+pip install torch torchvision
+
+# 2. Install nvdiffrast (requires CUDA toolkit / ninja)
+pip install --no-build-isolation git+https://github.com/NVlabs/nvdiffrast.git
+
+# 3. Install Metric6D in editable mode
+pip install -e .
+```
+
+### 2. Model Weights & Frozen Frontend
+
+Place the inference checkpoint and frozen upstream foundation models as follows (see [weights/README.md](weights/README.md) for details):
+
+```text
+Metric6D/
+├── weights/
+│   ├── Metric6D.pt                      # Metric6D ViT-L/16 inference checkpoint (1.43 GB, FP32)
+│   └── Metric6D.pt.sha256               # Official SHA-256 checksum
+├── pretrained/
+│   ├── dinov3-vitl16-pretrain-lvd1689m/ # Frozen DINOv3 ViT-L/16 (frontend retrieval)
+│   └── sam3/                            # Frozen SAM 3 (zero-shot mask proposals)
+└── datasets/                            # BOP datasets (lmo, tless, ipd, xyzibd, itoddmv, ...)
+```
+
+- **Metric6D Checkpoint (`Metric6D.pt`, `1.43 GB`):** Verify integrity via `(cd weights && sha256sum -c Metric6D.pt.sha256)` (expected SHA-256: `bdd4dfc0e968d16676d66bfc804eb6ed352da91478cd54550cecc7f9d60380a5`).
+- **Custom Paths via Environment Variables:** Override defaults anytime with `METRIC6D_WEIGHTS`, `METRIC6D_PRETRAINED_DIR`, `METRIC6D_SAM3_DIR`, and `METRIC6D_DATASETS_DIR`.
+
+---
+
+## Reproducing Official BOP Challenge Results
+
+All official BOP Challenge results in the tables above are reproduced directly from the same `weights/Metric6D.pt` checkpoint using the version-controlled YAML presets in [configs/](configs/):
+
+### 1. BOP-Classic-Core — `#1 Pure RGB` (`72.2 AP_Core`, Strict Single-View)
+
+```bash
+# Single dataset (e.g. LM-O test)
+python tools/eval_bop.py \
+  --preset configs/bop_classic_rgb.yaml \
+  --dataset lmo --split test \
+  --weights weights/Metric6D.pt \
+  --sha256 weights/Metric6D.pt.sha256 \
+  --run-name Metric6D_lmo-test
+
+# Full 7-dataset benchmark + official BOP compliance audit
+METRIC6D_DATASETS_DIR=/path/to/bop_datasets bash scripts/eval_bop_classic_rgb.sh
+```
+
+### 2. BOP-Industrial — `#2 Overall` (`88.6 AP`) & `#1 Overall on XYZ-IBD` (`91.0 AP`)
+
+```bash
+# Single dataset (e.g. XYZ-IBD test, Multi-View RGB)
+python tools/eval_bop.py \
+  --preset configs/bop_industrial_rgb.yaml \
+  --dataset xyzibd --split test \
+  --weights weights/Metric6D.pt \
+  --run-name Metric6D_xyzibd-test
+
+# Full 3-dataset industrial benchmark + compliance audit
+METRIC6D_DATASETS_DIR=/path/to/bop_datasets bash scripts/eval_bop_industrial_rgb.sh
+```
+
+### 3. BOP-Classic-Core — Zero-Training RGB-D (`--use-depth`, Same Pure-RGB Weights)
+
+```bash
+# 100% dataset-agnostic unified preset across all 7 datasets
+python tools/eval_bop.py \
+  --preset configs/bop_classic_rgbd.yaml \
+  --dataset ycbv --split test \
+  --weights weights/Metric6D.pt \
+  --run-name Metric6D-RGBD_ycbv-test
+
+# Full 7-dataset RGB-D benchmark
+METRIC6D_DATASETS_DIR=/path/to/bop_datasets bash scripts/eval_bop_classic_rgbd.sh
+```
+
+> **Multi-GPU Sharding & Validation:** Pass `--num-shards N --shard-index i --skip-metrics` across `N` GPUs, merge shards with `python tools/merge_bop_shards.py`, and verify official BOP24/25 submission format via `python tools/validate_bop_submission.py <csv_or_zip>`.
+
+---
+
+## Quick Start: Real-Time Monocular Tracking & 3D Orbit Demo
+
+Run zero-shot 6DoF tracking or a depth-free 360° 3D orbit reveal on your own smartphone RGB video/photo + unseen 3D CAD mesh (`.glb` / `.obj` / `.ply` / `.stl`; pass `--mesh-scale 1000 --center-mesh` for meter-unit meshes):
+
+```bash
+# 1. Monocular handheld RGB 6DoF tracking + 1080p 3D Digital Twin
+python tools/video_demo.py track \
+  --video my_object.mp4 \
+  --meshes object.glb --mesh-scale 1000 --center-mesh \
+  --fov-deg 41 --prompts bottle "tea bottle" object \
+  --fast-motion --layout dual_twin \
+  --weights weights/Metric6D.pt \
+  --output result/my_object_dual_twin.mp4
+
+# 2. Single-photo depth-free 360° 3D orbit reveal
+python tools/video_demo.py orbit \
+  --image desk.jpg --meshes object.glb --mesh-scale 1000 --center-mesh \
+  --fov-deg 65 --orbit-mode full360 \
+  --weights weights/Metric6D.pt \
+  --output result/desk_orbit.mp4
+```
+
+### Python API
+
+```python
+from metric6d import Metric6DPipeline, load_metric6d
+
+model, cfg, step = load_metric6d("weights/Metric6D.pt", device="cuda")
+```
+
+### Repository Overview
+
+```text
+Metric6D/
+├── configs/                 # Exact BOP reproduction presets (Classic RGB, Industrial MV RGB, Zero-Training RGB-D)
+├── scripts/                 # One-command BOP benchmark reproduction scripts
+├── src/metric6d/
+│   ├── backbones/           # DINOv3 vision backbone (config-init & HF/ModelScope/local loader)
+│   ├── detector/            # Zero-shot SAM 3 + DINOv3 frontend, template bank & 3D NMS
+│   ├── objgen/              # Epipolar multi-view triangulation, single-view 3D lifting & SO(3) templates
+│   ├── refiner/             # Metric6D network, checkpoint loader, dense matching, MV-PnP, verifier & RGB-D
+│   ├── renderer/            # UV-textured GPU differentiable renderer (nvdiffrast) & CPU reference
+│   ├── pipeline/            # Unified single-view / multi-view Metric6DPipeline
+│   ├── eval/                # BOP dataset loader (12-bit TIFF support) & MSSD/MSPD/AP/AP-mm metrics
+│   └── demo/                # Real-time monocular Detect-and-Track & studio 3D digital-twin renderer
+├── tools/                   # eval_bop.py, merge_bop_shards.py, score_bop_csv.py, validate_bop_submission.py, video_demo.py
+├── tests/                   # Core unit tests (`pytest -q tests/`)
+└── weights/                 # Metric6D.pt checkpoint documentation & official SHA-256 checksum
+```
+
+---
+
 ## Release Roadmap
 
 - [x] Project launch & 1080p demo showcase (13 BOP datasets + handheld smartphone tracking)
 - [x] Official BOP Challenge Pure-RGB hidden-test leaderboard submissions (**#1 RGB** on BOP-Classic-Core, **#2 Overall / #1 XYZ-IBD** on BOP-Industrial)
-- [ ] Complete official BOP Challenge zero-training RGB-D leaderboard verification
-- [ ] Release refactored `metric6d` inference, evaluation & video demo codebase
-- [ ] Release pretrained `Metric6D` ViT-L/16 checkpoints and synthetic data generation pipeline
+- [x] Open-source `metric6d` network architecture, BOP reproducible evaluation, zero-training RGB-D & video demo CLI
+- [x] Export verified `Metric6D.pt` inference weights (`1.43 GB`, bit-exact parity with BOP submissions)
+- [ ] Publish public weight download mirror & complete official BOP zero-training RGB-D leaderboard verification
 
 ---
 
@@ -178,8 +321,8 @@ Using the **exact same pure-RGB ViT-L/16 weights** with zero RGB-D retraining ([
 
 To ensure full compliance with upstream foundation models and rendering dependencies, Metric6D separates licenses across code, weights, and third-party components:
 
-- **Source Code:** Will be released under the **MIT License** (independent data-generation scripts invoking Blender/BlenderProc rely on GPL-3.0 runtime environments).
-- **Model Weights:** Fine-tuned checkpoints derived from DINOv3 will be distributed under the **Meta DINOv3 License**. Training CAD corpora also incorporate academic datasets with non-commercial terms; downstream commercial users should verify asset licensing accordingly.
+- **Source Code:** Released under the **[MIT License](LICENSE)** (independent data-generation scripts invoking Blender/BlenderProc rely on GPL-3.0 runtime environments).
+- **Model Weights:** Fine-tuned checkpoints derived from DINOv3 are distributed under the **Meta DINOv3 License**. Training CAD corpora also incorporate academic datasets with non-commercial terms; downstream commercial users should verify asset licensing accordingly.
 - **Third-Party Dependencies:** Runtime usage of **SAM 3** is subject to the **Meta SAM License**, and GPU differentiable rasterization via **`nvdiffrast`** is subject to the **NVIDIA Source Code License (Non-Commercial)**.
 
 ## Acknowledgements
