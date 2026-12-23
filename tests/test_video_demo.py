@@ -228,14 +228,73 @@ def test_fast_motion_preserves_symmetry_axis_and_demo_cli_validation(tmp_path: P
     assert tracker.smoother is not None and tracker.smoother.symmetry_axis is not None
     np.testing.assert_allclose(tracker.smoother.symmetry_axis, np.array([0.0, 1.0, 0.0]))
 
-    # CLI exposes --sam3-weights on both subcommands and validates orbit custom inputs
+    # CLI exposes --sam3-weights and --realtime and validates orbit custom inputs
     parser = video_demo.build_parser()
-    ns_trk = parser.parse_args(["track", "--video", "v.mp4", "--meshes", "a.ply", "--output", "o.mp4", "--sam3-weights", "/tmp/s3"])
+    ns_trk = parser.parse_args(["track", "--video", "v.mp4", "--meshes", "a.ply", "--output", "o.mp4", "--sam3-weights", "/tmp/s3", "--realtime"])
     assert ns_trk.sam3_weights == "/tmp/s3"
+    assert ns_trk.realtime is True
     ns_orb = parser.parse_args(["orbit", "--image", "i.jpg", "--meshes", "a.ply", "--output", "o.mp4", "--sam3-weights", "/tmp/s3"])
     assert ns_orb.sam3_weights == "/tmp/s3"
     with pytest.raises(ValueError, match="--image"):
         video_demo.cmd_orbit(parser.parse_args(["orbit", "--output", str(tmp_path / "o.mp4"), "--device", "cpu"]))
     with pytest.raises(ValueError, match="--meshes"):
         video_demo.cmd_orbit(parser.parse_args(["orbit", "--image", "i.jpg", "--output", str(tmp_path / "o.mp4"), "--device", "cpu"]))
+
+
+def test_forward_paired_batch_parity_and_realtime_batched_tracker(tmp_path: Path):
+    import torch
+    from transformers import DINOv3ViTConfig
+
+    from metric6d import Metric6D
+    from metric6d.backbones import DINOv3Backbone
+    from metric6d.demo import VideoPoseTracker
+
+    torch.manual_seed(7)
+    cfg = DINOv3ViTConfig(
+        hidden_size=32, num_attention_heads=4, num_hidden_layers=4,
+        intermediate_size=64, num_register_tokens=4, patch_size=16, image_size=64,
+    ).to_dict()
+    refiner = Metric6D(
+        DINOv3Backbone(cfg),
+        num_blocks=2, feat_dim=16, decoder_width=16, use_rgb_stem=False,
+    ).eval()
+
+    # 1. Exact parity between forward_paired_batch (1 fused backbone pass) and encode_image + forward_pair.
+    calls = []
+    hook = refiner.backbone.register_forward_hook(lambda _m, inp, _out: calls.append(int(inp[0].shape[0])))
+    real = torch.rand(3, 3, 32, 32)
+    rend = torch.rand(3, 3, 32, 32)
+    with torch.no_grad():
+        out_sep = refiner.forward_pair(refiner.encode_image(real), rend)
+        calls.clear()
+        out_joint = refiner.forward_paired_batch(real, rend)
+    assert calls == [6]
+    for k in out_sep:
+        torch.testing.assert_close(out_joint[k], out_sep[k], rtol=0, atol=1e-5)
+
+    # 2. Multi-object (distinct + identical meshes) realtime batched track_frame executes one fused 2*N backbone pass.
+    dir_a, dir_b = tmp_path / "a", tmp_path / "b"
+    dir_a.mkdir()
+    dir_b.mkdir()
+    _, mesh_a = _box_mesh_asset(dir_a, (60.0, 40.0, 30.0))
+    _, mesh_b = _box_mesh_asset(dir_b, (45.0, 45.0, 45.0))
+    renderer = BatchMeshRenderer(device="cpu")
+    tracker = VideoPoseTracker(
+        refiner, renderer, {1: mesh_a, 2: mesh_b},
+        crop_size=32, enable_sam3=False, smooth=True,
+    )
+    K = estimate_intrinsics(160, 120, fov_deg=55.0)
+    rgb = np.full((120, 160, 3), 128, dtype=np.uint8)
+    tracks = [
+        TrackState(track_id=1, obj_id=1, R=np.eye(3), t=np.array([-25.0, 0.0, 260.0]), score=0.9, logit=1.5),
+        TrackState(track_id=2, obj_id=1, R=np.eye(3), t=np.array([25.0, 0.0, 260.0]), score=0.9, logit=1.5),
+        TrackState(track_id=3, obj_id=2, R=np.eye(3), t=np.array([0.0, 15.0, 280.0]), score=0.9, logit=1.5),
+    ]
+    calls.clear()
+    updated, elapsed_ms = tracker.track_frame(rgb, K, tracks, realtime=True)
+    hook.remove()
+    assert elapsed_ms >= 0.0
+    assert len(updated) == 3
+    # First backbone call must be the single fused batch of 2 * N = 6 crops across all 3 tracks!
+    assert calls[0] == 6
 

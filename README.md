@@ -265,12 +265,13 @@ METRIC6D_DATASETS_DIR=/path/to/bop_datasets bash scripts/eval_bop_classic_rgbd.s
 Run zero-shot 6DoF tracking or a depth-free 360° 3D orbit reveal on your own smartphone RGB video/photo + unseen 3D CAD mesh (`.glb` / `.obj` / `.ply` / `.stl`; pass `--mesh-scale 1000 --center-mesh` for meter-unit meshes):
 
 ```bash
-# 1. Monocular handheld RGB 6DoF tracking + 1080p 3D Digital Twin
+# 1. Real-time monocular handheld RGB 6DoF tracking + 1080p 3D Digital Twin
+#    (`--realtime` enables batched cross-object 1-iter tracking + LM-first PnP: ~45-48 FPS single-object, ~23-26 FPS for 4-6 objects on ViT-L/16)
 python tools/video_demo.py track \
   --video my_object.mp4 \
   --meshes object.glb --mesh-scale 1000 --center-mesh \
   --fov-deg 41 --prompts bottle "tea bottle" object \
-  --fast-motion --layout dual_twin \
+  --realtime --fast-motion --layout dual_twin \
   --weights weights/Metric6D.pt \
   --output result/my_object_dual_twin.mp4
 

@@ -822,6 +822,7 @@ def cmd_track(args: argparse.Namespace) -> None:
             redetect_interval=args.redetect_interval,
             dark_lift=(args.prompt_domain == "industrial"),
             fast_motion=args.fast_motion,
+            realtime=args.realtime,
             labels=labels,
         )
         save_tracks_json(tracks_json, payload)
@@ -961,6 +962,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_trk.add_argument("--prompt-domain", choices=("everyday", "everyday_expanded", "industrial"), default="everyday")
     p_trk.add_argument("--prompts", nargs="+", default=None, help="Optional custom SAM 3 text prompts (e.g. bottle 'tea bottle')")
     p_trk.add_argument("--fast-motion", action="store_true", help="Enable fast-spin mode (3 kinematic seeds + continuous local SO(3) burst + auto recovery)")
+    p_trk.add_argument("--realtime", action="store_true", help="Enable batched 1-iter cross-object real-time tracking with LM-first PnP and on-demand fallback")
     p_trk.add_argument("--layout", choices=("overlay", "dual_twin", "vertical_ar"), default="overlay", help="Output video layout")
     p_trk.add_argument("--start-frame", type=int, default=0)
     p_trk.add_argument("--max-frames", type=int, default=None)

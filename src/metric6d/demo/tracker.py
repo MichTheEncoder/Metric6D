@@ -22,7 +22,10 @@ from metric6d.detector import (
 )
 from metric6d.pipeline import Metric6DPipeline
 from metric6d.refiner import Metric6D, load_metric6d, refine_object_multiview
-from metric6d.renderer import BatchMeshRenderer, MeshAsset
+from metric6d.refiner.matching import _crop, _get_pnp_executor, _image, _project_box, reciprocal_edge_match
+from metric6d.refiner.model import _render_geom_kwargs
+from metric6d.refiner.mv_pnp import solve_pnp_single
+from metric6d.renderer import BatchMeshRenderer, MeshAsset, compute_crop_intrinsics
 
 
 def load_refiner_checkpoint(path: str | Path, device: str | torch.device = "cuda") -> tuple[Metric6D, dict]:
@@ -427,6 +430,7 @@ class VideoPoseTracker:
             ransac_thresh_crop_px=ransac_thresh_crop_px,
         )
         self._next_track_id = 1
+        self._logit_baseline: dict[int, float] = {}
 
     @torch.inference_mode()
     def detect_frame(
@@ -524,6 +528,389 @@ class VideoPoseTracker:
             poses.append((_orthonormalize(R_base @ dR), t_base.copy()))
         return poses
 
+    def _track_single_fallback(
+        self,
+        img_gpu: torch.Tensor,
+        K: np.ndarray,
+        tr: TrackState,
+        *,
+        num_iters: int,
+        pad_scale: float,
+        fast_motion: bool,
+        burst_trigger_logit: float,
+        extra_init: tuple[np.ndarray, np.ndarray] | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, float]:
+        """Multi-seed / local SO(3) burst fallback for a single struggling track."""
+        eye4 = np.eye(4, dtype=np.float64)
+        mesh = self.meshes[tr.obj_id]
+        init_poses: list[tuple[np.ndarray, np.ndarray]] = [(tr.R, tr.t)]
+        if extra_init is not None:
+            init_poses.append(extra_init)
+        if fast_motion:
+            if tr.R_vel is not None:
+                init_poses.append(tr.predict_next_pose(vel_damp=0.90))
+                init_poses.append(tr.predict_next_pose(vel_damp=1.30))
+        else:
+            pred_R, pred_t = tr.predict_next_pose(vel_damp=0.55)
+            if tr.t_vel is not None and float(np.linalg.norm(tr.t_vel)) > 1.5:
+                init_poses.append((pred_R, pred_t))
+
+        res = refine_object_multiview(
+            self.refiner,
+            self.renderer,
+            mesh,
+            [img_gpu],
+            [K],
+            [eye4],
+            init_poses,
+            num_iters=num_iters,
+            prune_ratio=0.5,
+            crop_size=self.crop_size,
+            pad_scale=pad_scale,
+            ransac_thresh_crop_px=self.ransac_thresh_crop_px,
+            post_pnp_rescore=True,
+            batch_views=True,
+            dedup_pnp=True,
+        )
+        logit = float(res.best_score) if np.isfinite(res.best_score) else -10.0
+
+        if fast_motion and logit < burst_trigger_logit:
+            anchor_R, anchor_t = tr.predict_next_pose(vel_damp=0.80)
+            burst_poses = self._local_so3_burst(anchor_R, anchor_t)
+            if np.isfinite(res.best_score):
+                burst_poses.insert(
+                    0, (_orthonormalize(res.best_R), np.asarray(res.best_t, dtype=np.float64).reshape(3))
+                )
+            res_b = refine_object_multiview(
+                self.refiner,
+                self.renderer,
+                mesh,
+                [img_gpu],
+                [K],
+                [eye4],
+                burst_poses,
+                num_iters=max(num_iters, 3),
+                prune_ratio=0.5,
+                crop_size=self.crop_size,
+                pad_scale=max(pad_scale, 1.65),
+                ransac_thresh_crop_px=self.ransac_thresh_crop_px,
+                screen_to_k=4,
+                check_180_flips=False,
+                post_pnp_rescore=True,
+                batch_views=True,
+                dedup_pnp=True,
+            )
+            logit_b = float(res_b.best_score) if np.isfinite(res_b.best_score) else -10.0
+            if logit_b > logit + 0.25:
+                R_b = _orthonormalize(res_b.best_R)
+                d_ang = float(np.degrees(np.linalg.norm(Rotation.from_matrix(anchor_R.T @ R_b).as_rotvec())))
+                if d_ang < 68.0 or logit < -2.0:
+                    res, logit = res_b, logit_b
+
+        return _orthonormalize(res.best_R), np.asarray(res.best_t, dtype=np.float64).reshape(3), logit
+
+    @torch.inference_mode()
+    def _track_frame_realtime(
+        self,
+        rgb: np.ndarray,
+        K: np.ndarray,
+        tracks: list[TrackState],
+        *,
+        min_keep_logit: float = -3.0,
+        max_lost_frames: int = 8,
+        max_jump_diam_ratio: float = 0.85,
+        pad_scale: float = 1.40,
+        fast_motion: bool = False,
+        burst_trigger_logit: float = -0.35,
+        fallback_inliers: int = 12,
+        fallback_rot_deg: float = 15.0,
+        fallback_trans_ratio: float = 0.25,
+        batch_chunk: int = 16,
+    ) -> tuple[list[TrackState], float]:
+        """Real-time batched cross-object 1-iter tracker with LM-first PnP and on-demand fallback.
+
+        Uploads the RGB frame once, batches all active objects through a single fused backbone +
+        fusion + decoder pass (no redundant post-PnP rescore on healthy frames), solves LM-first
+        PoseLib PnP in parallel, and escalates only struggling tracks to multi-seed / burst rescue.
+        """
+        if not tracks:
+            return [], 0.0
+        t0 = perf_counter()
+        n = len(tracks)
+        img_gpu = _image(rgb, self.device)
+        K_np = np.asarray(K, dtype=np.float64).reshape(3, 3)
+        K_gpu = torch.as_tensor(K_np, device=self.device, dtype=torch.float32)
+
+        vel_damp = 0.85 if fast_motion else 0.55
+        R_preds: list[np.ndarray] = []
+        t_preds: list[np.ndarray] = []
+        R_tensors: list[torch.Tensor] = []
+        t_tensors: list[torch.Tensor] = []
+        raw_crops: list[torch.Tensor] = []
+        K_crops: list[torch.Tensor] = []
+        crop_boxes: list[torch.Tensor] = []
+        by_obj: dict[int, list[int]] = {}
+
+        for i, tr in enumerate(tracks):
+            R_p, t_p = tr.predict_next_pose(vel_damp=vel_damp)
+            if t_p[2] <= 30.0:
+                R_p, t_p = tr.R.copy(), tr.t.copy()
+            R_preds.append(R_p)
+            t_preds.append(t_p)
+            mesh = self.meshes[tr.obj_id]
+            R_t = torch.as_tensor(R_p, device=self.device, dtype=mesh.vertices.dtype).reshape(3, 3)
+            t_t = torch.as_tensor(t_p, device=self.device, dtype=mesh.vertices.dtype).reshape(3)
+            R_tensors.append(R_t)
+            t_tensors.append(t_t)
+            box = _project_box(mesh.vertices, R_t[None], t_t[None], K_gpu, img_gpu)
+            K_c, crop = compute_crop_intrinsics(K_gpu, box, self.crop_size, pad_scale)
+            K_crops.append(K_c)
+            crop_boxes.append(crop)
+            raw_crops.append(_crop(img_gpu, crop, self.crop_size))
+            by_obj.setdefault(tr.obj_id, []).append(i)
+
+        real_crops = torch.cat(raw_crops, dim=0)
+        K_crops_t = torch.stack(K_crops, dim=0)
+        crops_t = torch.stack(crop_boxes, dim=0)
+
+        # Group nvdiffrast rendering by mesh asset so identical instances share one render call.
+        if len(by_obj) == 1:
+            oid = next(iter(by_obj))
+            buffers = self.renderer.render_batch(
+                self.meshes[oid],
+                torch.stack(R_tensors, dim=0),
+                torch.stack(t_tensors, dim=0),
+                K_crops_t,
+                self.crop_size,
+            )
+        else:
+            need_norm = bool(getattr(self.refiner, "use_render_geom", False))
+            buf_keys = ("rgb", "mask", "edge_mask", "xyz_obj") + (("normal_cam",) if need_norm else ())
+            per_track_parts: dict[str, list[torch.Tensor | None]] = {k: [None] * n for k in buf_keys}
+            for oid, idxs in by_obj.items():
+                idx_t = torch.tensor(idxs, device=self.device, dtype=torch.long)
+                buf_g = self.renderer.render_batch(
+                    self.meshes[oid],
+                    torch.stack([R_tensors[j] for j in idxs], dim=0),
+                    torch.stack([t_tensors[j] for j in idxs], dim=0),
+                    K_crops_t[idx_t],
+                    self.crop_size,
+                )
+                for local_k, tr_idx in enumerate(idxs):
+                    for k in buf_keys:
+                        per_track_parts[k][tr_idx] = buf_g[k][local_k : local_k + 1]
+            buffers = {k: torch.cat(per_track_parts[k], dim=0) for k in buf_keys}
+
+        # Single fused backbone + fusion + decoder pass across all active objects.
+        rg_kwargs = _render_geom_kwargs(self.refiner, buffers)
+        with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda"):
+            if n <= batch_chunk:
+                out = self.refiner.forward_paired_batch(real_crops, buffers["rgb"], **rg_kwargs)
+            else:
+                parts = []
+                for s in range(0, n, batch_chunk):
+                    e = min(s + batch_chunk, n)
+                    sub_rg = {k: v[s:e] for k, v in rg_kwargs.items()}
+                    parts.append(self.refiner.forward_paired_batch(real_crops[s:e], buffers["rgb"][s:e], **sub_rg))
+                out = {k: torch.cat([p[k] for p in parts], dim=0) for k in parts[0]}
+
+        feat_real_all = out["feat_real"].float()
+        feat_rend_all = out["feat_render"].float()
+        seg_all = out["seg_logits"].float().sigmoid()
+        vis_all = buffers["mask"].flatten(1).any(1)
+        pre_scores = out["score_logit"].float().masked_fill(~vis_all, float("nan"))
+
+        # Dense reciprocal edge matching on GPU + single coalesced GPU -> CPU transfer.
+        scale_uv_all = (crops_t[:, 2:] - crops_t[:, :2]) / float(self.crop_size)
+        gpu_uv_list: list[torch.Tensor] = []
+        gpu_xyz_list: list[torch.Tensor] = []
+        counts: list[int] = []
+        for i in range(n):
+            uv, xyz, _ = reciprocal_edge_match(
+                feat_real_all[i],
+                feat_rend_all[i],
+                buffers["edge_mask"][i],
+                buffers["xyz_obj"][i],
+                seg_all[i],
+                sim_thresh=0.5,
+            )
+            cnt = len(uv)
+            counts.append(cnt)
+            if cnt:
+                gpu_uv_list.append(crops_t[i, :2] + uv * scale_uv_all[i])
+                gpu_xyz_list.append(xyz)
+
+        empty_uv = np.empty((0, 2), dtype=np.float32)
+        empty_xyz = np.empty((0, 3), dtype=np.float32)
+        matches_np: list[tuple[np.ndarray, np.ndarray]] = [(empty_uv, empty_xyz)] * n
+        if gpu_uv_list:
+            all_uv_np = torch.cat(gpu_uv_list, dim=0).cpu().numpy()
+            all_xyz_np = torch.cat(gpu_xyz_list, dim=0).cpu().numpy()
+            off = 0
+            for i, cnt in enumerate(counts):
+                if cnt:
+                    matches_np[i] = (all_uv_np[off : off + cnt], all_xyz_np[off : off + cnt])
+                    off += cnt
+
+        pre_scores_np = pre_scores.cpu().numpy()
+        crops_np = crops_t.cpu().numpy()
+
+        # Parallel LM-first PoseLib PnP (~0.2 ms/track on healthy frames, auto-fallback to RANSAC).
+        def _solve_track(idx: int):
+            uv_i, xyz_i = matches_np[idx]
+            crop_scale = float(crops_np[idx, 2] - crops_np[idx, 0]) / float(self.crop_size)
+            eff_thresh = float(np.clip(self.ransac_thresh_crop_px * crop_scale, 1.0, 8.0))
+            return solve_pnp_single(
+                uv_i,
+                xyz_i,
+                K_np,
+                init_R=R_preds[idx],
+                init_t=t_preds[idx],
+                ransac_thresh_px=eff_thresh,
+                prefer_init_lm=True,
+            )
+
+        if n >= 2:
+            solutions = list(_get_pnp_executor().map(_solve_track, range(n)))
+        else:
+            solutions = [_solve_track(0)]
+
+        # Evaluate quality gates and escalate only struggling tracks to on-demand recovery/polish.
+        eye4 = np.eye(4, dtype=np.float64)
+        updated: list[TrackState] = []
+        for i, tr in enumerate(tracks):
+            mesh = self.meshes[tr.obj_id]
+            sol = solutions[i]
+            pre_logit = float(pre_scores_np[i]) if np.isfinite(pre_scores_np[i]) else -10.0
+            jump_limit = max(60.0, mesh.diameter * max_jump_diam_ratio)
+
+            R_new = _orthonormalize(sol.R) if sol.success else R_preds[i]
+            t_new = np.asarray(sol.t, dtype=np.float64).reshape(3) if sol.success else t_preds[i]
+            jump = float(np.linalg.norm(t_new - tr.t))
+            step_t = float(np.linalg.norm(t_new - t_preds[i]))
+            cos_step = float(np.clip((np.trace(R_preds[i].T @ R_new) - 1.0) * 0.5, -1.0, 1.0))
+            step_rot_deg = float(np.degrees(np.arccos(cos_step)))
+
+            pnp_ok = sol.success and (sol.num_inliers >= 6) and (t_new[2] > 30.0) and (jump <= jump_limit)
+            logit = pre_logit
+
+            weak_pnp = (not pnp_ok) or (sol.num_inliers < fallback_inliers)
+            low_score = pre_logit < min_keep_logit
+            base_l = self._logit_baseline.get(tr.track_id)
+            rel_drop = (base_l is not None) and (
+                (pre_logit < base_l - 1.80)
+                or (pre_logit < base_l - 1.20 and (not pnp_ok or sol.reproj_error_px > 2.2))
+            )
+            rt_burst_thresh = burst_trigger_logit if base_l is None else min(burst_trigger_logit, base_l - 1.20)
+            fast_dip = fast_motion and (
+                rel_drop or (pre_logit < min(burst_trigger_logit, -1.5) and sol.num_inliers < max(fallback_inliers * 3, 40))
+            )
+            need_rescue = weak_pnp or low_score or fast_dip
+            need_polish = (
+                (not need_rescue)
+                and (step_rot_deg > fallback_rot_deg or step_t > mesh.diameter * fallback_trans_ratio)
+            )
+
+            if need_rescue:
+                R_new, t_new, logit = self._track_single_fallback(
+                    img_gpu,
+                    K_np,
+                    tr,
+                    num_iters=3 if fast_motion else 2,
+                    pad_scale=max(pad_scale, 1.50),
+                    fast_motion=fast_motion,
+                    burst_trigger_logit=rt_burst_thresh,
+                    extra_init=(R_new, t_new) if pnp_ok else None,
+                )
+                jump = float(np.linalg.norm(t_new - tr.t))
+                valid = (logit >= min_keep_logit) and (t_new[2] > 30.0) and (jump <= jump_limit)
+            elif need_polish:
+                # Single recentered 1-iter polish pass when the first step made a large jump.
+                res_p = refine_object_multiview(
+                    self.refiner,
+                    self.renderer,
+                    mesh,
+                    [img_gpu],
+                    [K_np],
+                    [eye4],
+                    [(R_new, t_new)],
+                    num_iters=1,
+                    prune_ratio=0.0,
+                    crop_size=self.crop_size,
+                    pad_scale=1.35,
+                    ransac_thresh_crop_px=self.ransac_thresh_crop_px,
+                    post_pnp_rescore=False,
+                    batch_views=True,
+                )
+                R_p2 = _orthonormalize(res_p.best_R)
+                t_p2 = np.asarray(res_p.best_t, dtype=np.float64).reshape(3)
+                j2 = float(np.linalg.norm(t_p2 - tr.t))
+                if t_p2[2] > 30.0 and j2 <= jump_limit and np.isfinite(res_p.best_score):
+                    R_new, t_new, jump = R_p2, t_p2, j2
+                    logit = max(pre_logit, float(res_p.best_score))
+                valid = (logit >= min_keep_logit) and (t_new[2] > 30.0) and (jump <= jump_limit)
+            else:
+                valid = True
+
+            score = float(expit(np.clip(logit, -20.0, 20.0)))
+            if valid:
+                if not need_rescue and np.isfinite(logit):
+                    prev_b = self._logit_baseline.get(tr.track_id)
+                    self._logit_baseline[tr.track_id] = logit if prev_b is None else (0.90 * prev_b + 0.10 * logit)
+                if score >= 0.30 or not fast_motion:
+                    R_vel = R_new @ tr.R.T
+                    t_vel = t_new - tr.t
+                else:
+                    R_vel = tr.R_vel
+                    t_vel = tr.t_vel
+                if self.smoother is not None:
+                    R_out, t_out = self.smoother.update(
+                        tr.track_id, R_new, t_new, logit=logit, is_manipulated=fast_motion
+                    )
+                else:
+                    R_out, t_out = R_new, t_new
+                updated.append(
+                    TrackState(
+                        track_id=tr.track_id,
+                        obj_id=tr.obj_id,
+                        R=R_out,
+                        t=t_out,
+                        score=score,
+                        logit=logit,
+                        R_vel=R_vel,
+                        t_vel=t_vel,
+                        lost_frames=0,
+                        label=tr.label,
+                    )
+                )
+            else:
+                if tr.lost_frames + 1 <= max_lost_frames:
+                    coast_R, coast_t = (
+                        tr.predict_next_pose(vel_damp=0.45) if fast_motion else (tr.R.copy(), tr.t.copy())
+                    )
+                    updated.append(
+                        TrackState(
+                            track_id=tr.track_id,
+                            obj_id=tr.obj_id,
+                            R=coast_R,
+                            t=coast_t,
+                            score=max(0.05, tr.score * 0.85),
+                            logit=logit,
+                            R_vel=None,
+                            t_vel=None,
+                            lost_frames=tr.lost_frames + 1,
+                            label=tr.label,
+                        )
+                    )
+                else:
+                    if self.smoother is not None:
+                        self.smoother.reset(tr.track_id)
+                    self._logit_baseline.pop(tr.track_id, None)
+
+        if self.device.type == "cuda":
+            torch.cuda.synchronize(self.device)
+        return updated, (perf_counter() - t0) * 1000.0
+
     @torch.inference_mode()
     def track_frame(
         self,
@@ -538,8 +925,21 @@ class VideoPoseTracker:
         pad_scale: float = 1.45,
         fast_motion: bool = False,
         burst_trigger_logit: float = -0.35,
+        realtime: bool = False,
     ) -> tuple[list[TrackState], float]:
         """Advance all active tracks by one frame using Metric6D refinement only (no detector)."""
+        if realtime:
+            return self._track_frame_realtime(
+                rgb,
+                K,
+                tracks,
+                min_keep_logit=min_keep_logit,
+                max_lost_frames=max_lost_frames,
+                max_jump_diam_ratio=max_jump_diam_ratio,
+                pad_scale=pad_scale,
+                fast_motion=fast_motion,
+                burst_trigger_logit=burst_trigger_logit,
+            )
         t0 = perf_counter()
         eye4 = np.eye(4, dtype=np.float64)
         updated: list[TrackState] = []
@@ -682,6 +1082,7 @@ class VideoPoseTracker:
         redetect_interval: int = 0,
         dark_lift: bool = False,
         fast_motion: bool = False,
+        realtime: bool = False,
         labels: dict[int, str] | None = None,
     ) -> dict:
         """Run full Detect-and-Track over a list of (frame_idx, rgb) frames."""
@@ -741,7 +1142,7 @@ class VideoPoseTracker:
                 )
                 active, ms_trk = self.track_frame(
                     rgb, K, active, num_iters=track_iters, min_keep_logit=min_keep,
-                    pad_scale=pad_scale, fast_motion=fast_motion,
+                    pad_scale=pad_scale, fast_motion=fast_motion, realtime=realtime,
                 )
                 active_objs = {tr.obj_id for tr in active if tr.lost_frames == 0}
                 for cand in redet:
@@ -751,7 +1152,7 @@ class VideoPoseTracker:
             else:
                 active, ms = self.track_frame(
                     rgb, K, active, num_iters=track_iters, min_keep_logit=min_keep,
-                    pad_scale=pad_scale, fast_motion=fast_motion,
+                    pad_scale=pad_scale, fast_motion=fast_motion, realtime=realtime,
                 )
                 mode = "track"
                 if fast_motion and self.sam3_frontend is not None and (not active or all(tr.lost_frames >= 3 for tr in active)):

@@ -600,7 +600,17 @@ class Metric6D(nn.Module):
         if isinstance(real, Tensor):
             real = self.encode_image(real) if dense else self._encode(real, with_stem=False)
         render = self._encode(render_crop, with_stem=dense)
-        batch = len(render_crop)
+        return self._pair_from_encoded(real, render, render_geom, dense=dense)
+
+    def _pair_from_encoded(
+        self,
+        real: RealImageFeatures,
+        render: RealImageFeatures,
+        render_geom: Tensor | None,
+        *,
+        dense: bool,
+    ):
+        batch = len(render.patches)
         if real.grid != render.grid or len(real.patches) not in (1, batch):
             raise ValueError("Real and rendered crop sizes or batch sizes disagree")
         r = torch.cat((real.registers, real.patches), 1).expand(batch, -1, -1)
@@ -652,6 +662,38 @@ class Metric6D(nn.Module):
                 self.decoder, render.scales, fused_render, render.grid, False, render_skips
             )
         return dict(feat_real=feat_real, feat_render=feat_render, seg_logits=seg, score_logit=score)
+
+    def forward_paired_batch(
+        self,
+        real_crops: Tensor,
+        render_crops: Tensor,
+        *,
+        render_geom: Tensor | None = None,
+    ) -> dict[str, Tensor]:
+        """Run 1-to-1 paired (real_crops[B], render_crops[B]) using a single fused backbone pass.
+
+        Mathematically equivalent to ``forward_pair(encode_image(real_crops), render_crops)``,
+        while halving eager kernel-launch overhead for small real-time tracking batches.
+        """
+        if real_crops.shape != render_crops.shape:
+            return self.forward_pair(real_crops, render_crops, render_geom=render_geom)
+        b = len(real_crops)
+        both = self._encode(torch.cat((real_crops, render_crops), dim=0), with_stem=True)
+        real = RealImageFeatures(
+            both.registers[:b],
+            both.patches[:b],
+            [s[:b] for s in both.scales],
+            both.grid,
+            None if both.stem_skips is None else (both.stem_skips[0][:b], both.stem_skips[1][:b]),
+        )
+        render = RealImageFeatures(
+            both.registers[b:],
+            both.patches[b:],
+            [s[b:] for s in both.scales],
+            both.grid,
+            None if both.stem_skips is None else (both.stem_skips[0][b:], both.stem_skips[1][b:]),
+        )
+        return self._pair_from_encoded(real, render, render_geom, dense=True)
 
     def forward_pair(self, real_crop_or_cache: Tensor | RealImageFeatures, render_crop: Tensor,
                      *, render_geom: Tensor | None = None):

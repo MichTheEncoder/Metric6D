@@ -210,6 +210,8 @@ def solve_mv_pnp(
     init_t: NDArray | None = None,
     ransac_thresh_px: float = 4.0,
     min_inliers: int = 6,
+    *,
+    prefer_init_lm: bool = False,
 ) -> PnPResult:
     """Estimate object -> world. Extrinsics are world -> camera, in CAD units.
 
@@ -257,6 +259,53 @@ def solve_mv_pnp(
         return int(inside.sum()), -float(err[inside].sum())
 
     cameras, extrinsics = _poselib_cameras(views) if poselib is not None else ([], [])
+    if prefer_init_lm and init_R is not None:
+        # Tracking fast path: refine directly from the temporal prior with Huber-LM (~0.2 ms),
+        # bypassing 500-iteration RANSAC whenever consensus is strong and automatically falling
+        # back to full RANSAC when the prior is far off or outlier-dominated.
+        err0 = errors(initial)
+        wide_mask = err0 <= max(ransac_thresh_px * 4.5, 24.0)
+        seed_mask = wide_mask if int(wide_mask.sum()) >= min_inliers else np.ones(len(uv), dtype=bool)
+        lm_pose = (
+            _poselib_refine(initial, views, seed_mask, ransac_thresh_px / 2, cameras, extrinsics)
+            if poselib is not None
+            else None
+        )
+        if lm_pose is None:
+            lm_pose = _refine(initial, xyz[seed_mask], uv[seed_mask], P[seed_mask], ransac_thresh_px / 2)
+        if (
+            lm_pose is not None
+            and np.isfinite(lm_pose[0]).all()
+            and np.isfinite(lm_pose[1]).all()
+            and np.isclose(np.linalg.det(lm_pose[0]), 1.0)
+        ):
+            best = lm_pose
+            err = errors(best)
+            for _ in range(2):
+                mask = err <= ransac_thresh_px
+                if mask.sum() < min_inliers or np.linalg.matrix_rank(xyz[mask] - xyz[mask].mean(0)) < 2:
+                    break
+                refined = (
+                    _poselib_refine(best, views, mask, ransac_thresh_px / 2, cameras, extrinsics)
+                    if poselib is not None
+                    else None
+                )
+                if refined is None:
+                    refined = _refine(best, xyz[mask], uv[mask], P[mask], ransac_thresh_px / 2)
+                updated = errors(refined)
+                if not np.isfinite(updated).all() or (updated <= ransac_thresh_px).sum() < mask.sum():
+                    break
+                best, err = refined, updated
+                if np.array_equal(mask, err <= ransac_thresh_px):
+                    break
+            mask = err <= ransac_thresh_px
+            n_in = int(mask.sum())
+            min_fast_inliers = max(min_inliers, min(16, int(0.30 * len(uv))))
+            if n_in >= min_fast_inliers and np.linalg.matrix_rank(xyz[mask] - xyz[mask].mean(0)) >= 2:
+                full_mask = np.zeros_like(valid)
+                full_mask[valid] = mask
+                return PnPResult(*best, n_in, full_mask, float(err[mask].mean()), True)
+
     seeds = [_poselib_seed(views, ransac_thresh_px, cameras, extrinsics)]
     if init_R is not None:
         seeds.append(initial)
@@ -319,8 +368,11 @@ def solve_pnp_single(
     init_t: NDArray | None = None,
     ransac_thresh_px: float = 4.0,
     min_inliers: int = 6,
+    *,
+    prefer_init_lm: bool = False,
 ) -> PnPResult:
     """Estimate object -> camera using the same consensus/refinement as MV-PnP."""
     return solve_mv_pnp(
-        [pts_2d], [pts_3d], [K], [np.eye(4)], init_R, init_t, ransac_thresh_px, min_inliers
+        [pts_2d], [pts_3d], [K], [np.eye(4)], init_R, init_t, ransac_thresh_px, min_inliers,
+        prefer_init_lm=prefer_init_lm,
     )

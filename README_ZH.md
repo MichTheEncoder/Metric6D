@@ -265,12 +265,13 @@ METRIC6D_DATASETS_DIR=/path/to/bop_datasets bash scripts/eval_bop_classic_rgbd.s
 支持对任意手机实拍视频/照片 + 未见 3D CAD 网格（`.glb` / `.obj` / `.ply` / `.stl`；米制模型加 `--mesh-scale 1000 --center-mesh`）一键运行零样本 6DoF 追踪与渲染：
 
 ```bash
-# 1. 手机单目高速手持 6DoF 追踪 + 1080p 实时 3D 数字孪生
+# 1. 手机单目实时 6DoF 追踪 + 1080p 3D 数字孪生
+#    （`--realtime` 启用跨物体合批 1-iter 追踪 + LM-First PnP：ViT-L/16 单物体 ~45–48 FPS，4–6 物体 ~23–26 FPS）
 python tools/video_demo.py track \
   --video my_object.mp4 \
   --meshes object.glb --mesh-scale 1000 --center-mesh \
   --fov-deg 41 --prompts bottle "tea bottle" object \
-  --fast-motion --layout dual_twin \
+  --realtime --fast-motion --layout dual_twin \
   --weights weights/Metric6D.pt \
   --output result/my_object_dual_twin.mp4
 

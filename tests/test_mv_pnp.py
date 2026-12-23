@@ -113,3 +113,50 @@ def test_incompatible_poselib_falls_back(monkeypatch):
     result = solve_pnp_single(p[:, :2] / p[:, 2:], X, K)
     assert result.success
     np.testing.assert_allclose(result.t, t, atol=1e-6)
+
+
+def test_prefer_init_lm_bypasses_ransac_and_falls_back_on_bad_prior(monkeypatch):
+    rng = np.random.default_rng(99)
+    R_gt = Rotation.from_rotvec([0.25, -0.35, 0.40]).as_matrix()
+    t_gt = np.array([25.0, -30.0, 650.0])
+    K = np.array([[950.0, 0.0, 480.0], [0.0, 950.0, 270.0], [0.0, 0.0, 1.0]])
+    X = rng.uniform(-60.0, 60.0, (160, 3))
+    cam = X @ R_gt.T + t_gt
+    p = cam @ K.T
+    uv = p[:, :2] / p[:, 2:] + rng.normal(0, 0.4, (len(X), 2))
+    uv[:24] += rng.uniform(40.0, 150.0, (24, 2))  # 15% gross outliers
+
+    ransac_calls = []
+    orig_seed = mv_pnp._poselib_seed
+    orig_cv = mv_pnp._opencv_seed
+
+    def _spy_seed(*args, **kwargs):
+        ransac_calls.append("poselib")
+        return orig_seed(*args, **kwargs)
+
+    def _spy_cv(*args, **kwargs):
+        ransac_calls.append("opencv")
+        return orig_cv(*args, **kwargs)
+
+    monkeypatch.setattr(mv_pnp, "_poselib_seed", _spy_seed)
+    monkeypatch.setattr(mv_pnp, "_opencv_seed", _spy_cv)
+
+    # 1. Realistic frame-to-frame prior (~5 deg, ~8 mm off) -> must solve via LM without RANSAC.
+    R_init = Rotation.from_euler("xyz", [4.0, -3.0, 2.5], degrees=True).as_matrix() @ R_gt
+    t_init = t_gt + np.array([6.0, -5.0, 4.0])
+    res_fast = solve_pnp_single(uv, X, K, R_init, t_init, ransac_thresh_px=4.0, prefer_init_lm=True)
+    assert res_fast.success and res_fast.num_inliers >= 130
+    assert ransac_calls == []
+    assert np.linalg.norm(res_fast.t - t_gt) < 1.5
+    assert np.rad2deg(Rotation.from_matrix(res_fast.R @ R_gt.T).magnitude()) < 0.8
+
+    # 2. Wildly wrong prior + 65% gross outliers -> LM cannot converge, must fall back to RANSAC and recover pose.
+    uv_hard = uv.copy()
+    uv_hard[:104] = rng.uniform(0.0, 960.0, (104, 2))  # 65% gross outliers, 56 clean inliers
+    R_bad = Rotation.from_euler("xyz", [175.0, -120.0, 90.0], degrees=True).as_matrix() @ R_gt
+    t_bad = t_gt + np.array([250.0, -200.0, 300.0])
+    res_fb = solve_pnp_single(uv_hard, X, K, R_bad, t_bad, ransac_thresh_px=4.0, prefer_init_lm=True)
+    assert res_fb.success and res_fb.num_inliers >= 50
+    assert len(ransac_calls) >= 1
+    assert np.linalg.norm(res_fb.t - t_gt) < 2.0
+    assert np.rad2deg(Rotation.from_matrix(res_fb.R @ R_gt.T).magnitude()) < 1.0
