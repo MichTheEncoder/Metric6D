@@ -156,6 +156,15 @@ def test_score_renders_matches_forward_pair_and_screening_pipeline():
         refiner, renderer, mesh, [img, img], [K, K], [T, T2], init_poses[:4],
         num_iters=2, crop_size=64, post_pnp_rescore=True, check_180_flips=False, batch_views=True,
     )
+    for iteration in res_bat.history:
+        assert list(map(sum, iteration["view_inliers"])) == iteration["inliers"]
+        assert all(len(row) == 2 for row in iteration["view_logits"])
+    tracked = pipeline.refine_poses(
+        [img, img], [K, K], [T, T2], [(1, init_poses[:1], [None, None], 1.)],
+        batch_views=True, prefer_init_lm=True, min_view_logit=1e6, num_refine_iters=1,
+    )
+    assert tracked[0].history[-1]["view_inliers"] == [[0, 0]]
+    assert not tracked[0].history[-1]["accepted"][0]
     np.testing.assert_allclose(res_bat.best_R, res_seq.best_R, atol=1e-4)
     np.testing.assert_allclose(res_bat.best_t, res_seq.best_t, atol=1e-3)
     assert abs(res_bat.best_score - res_seq.best_score) < 1e-4

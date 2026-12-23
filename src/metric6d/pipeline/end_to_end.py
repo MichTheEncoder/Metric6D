@@ -389,6 +389,7 @@ class Metric6DPipeline:
     @torch.inference_mode()
     def refine_poses(self, views_rgb, views_K, views_T_cw, seeds, num_refine_iters=3,
                      *, screen_to_k: int | None = None, screen_min_logit: float | None = None,
+                     prefer_init_lm: bool = False, min_view_logit: float | None = None,
                      check_180_flips: bool = False, post_pnp_rescore: bool = False,
                      prune_ratio: float = 0.5, batch_views: bool = False,
                      dedup_pnp: bool = False, early_stop_logit: float | None = None,
@@ -396,10 +397,12 @@ class Metric6DPipeline:
                      flip_min_logit: float | None = None,
                      depth_refiner=None, depth_logit_weight: float = 0.0,
                      depth_snap_pnp: bool = False):
-        """Refiner-only diagnostic with explicit world-frame hypotheses.
+        """Refine explicit world-frame hypotheses, optionally starting LM from a tracking prior.
 
         Each seed is (obj_id, [(R,t), ...], boxes_xyxy_per_view, confidence).
         Missing boxes may be None, in which case refinement uses projection.
+        min_view_logit excludes low-scoring views before solving the joint PnP.
+        Per-hypothesis view_logits and view_inliers follow input camera order.
         """
         start = self._clock()
         views_rgb = [_rgb(im, self.device) for im in views_rgb]
@@ -407,6 +410,7 @@ class Metric6DPipeline:
         timing = dict(cache_s=0., detection_s=0., generation_s=0.)
         return self._refine(
             views_rgb, views_K, views_T_cw, seeds, num_refine_iters, timing, start, start,
+            prefer_init_lm=prefer_init_lm, min_view_logit=min_view_logit,
             screen_to_k=screen_to_k, screen_min_logit=screen_min_logit,
             check_180_flips=check_180_flips, post_pnp_rescore=post_pnp_rescore,
             prune_ratio=prune_ratio, batch_views=batch_views, dedup_pnp=dedup_pnp,
@@ -459,6 +463,7 @@ class Metric6DPipeline:
 
     def _refine(self, images, Ks, Ts, seeds, iters, timing, start, generated,
                 *, screen_to_k: int | None = None, screen_min_logit: float | None = None,
+                prefer_init_lm: bool = False, min_view_logit: float | None = None,
                 check_180_flips: bool = False, post_pnp_rescore: bool = False,
                 prune_ratio: float = 0.5, batch_views: bool = False,
                 dedup_pnp: bool = False, early_stop_logit: float | None = None,
@@ -491,6 +496,7 @@ class Metric6DPipeline:
                     iter0_early_stop_logit=iter0_early_stop_logit,
                     flip_min_logit=flip_min_logit,
                     precomputed_iter0_caches=pre_caches[local_i],
+                    prefer_init_lm=prefer_init_lm, min_view_logit=min_view_logit,
                     depth_refiner=depth_refiner,
                     depth_logit_weight=depth_logit_weight,
                     depth_snap_pnp=depth_snap_pnp)

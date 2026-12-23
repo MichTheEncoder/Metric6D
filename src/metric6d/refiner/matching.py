@@ -193,6 +193,8 @@ def refine_object_multiview(
     iter0_early_stop_logit: float | None = None,
     flip_min_logit: float | None = None,
     precomputed_iter0_caches: list[tuple[Tensor, Tensor, object]] | None = None,
+    prefer_init_lm: bool = False,
+    min_view_logit: float | None = None,
     depth_refiner=None,
     depth_logit_weight: float = 0.0,
     depth_snap_pnp: bool = False,
@@ -451,7 +453,14 @@ def refine_object_multiview(
                     offset += cnt
 
         # Step 3: Solve MV-PnP across hypotheses in parallel (C++ PoseLib releases the GIL).
-        mean = torch.stack(scores).nanmean(0).nan_to_num(nan=-torch.inf)
+        view_logits = torch.stack(scores, dim=1)
+        if min_view_logit is not None:
+            # Occluded views must not pull the tracking prior away from the visible object.
+            valid = view_logits >= min_view_logit
+            for k, v in (~valid).nonzero().tolist():
+                matches[k][v] = (empty_uv, empty_xyz)
+            view_logits = view_logits.masked_fill(~valid, torch.nan)
+        mean = view_logits.nanmean(1).nan_to_num(nan=-torch.inf)
         prev_R, prev_t = rotations.clone(), translations.clone()
         rots_np = rotations.cpu().numpy()
         trans_np = translations.cpu().numpy()
@@ -467,7 +476,7 @@ def refine_object_multiview(
             uv, xyz = zip(*matches[k_idx])
             return solve_mv_pnp(
                 uv, xyz, intrinsics, extrinsics, rots_np[k_idx], trans_np[k_idx],
-                ransac_thresh_px=eff_ransac_px,
+                ransac_thresh_px=eff_ransac_px, prefer_init_lm=prefer_init_lm,
             )
 
         if n >= 2:
@@ -591,9 +600,16 @@ def refine_object_multiview(
             n_active = int((mean > -torch.inf).sum().item())
             keep = min(keep, max(1, n_active))
         order = rank_score.argsort(descending=True, stable=True)[:keep]
+        # The solver's inlier mask follows input view order, including empty views.
+        counts = [[len(uv) for uv, _ in m] for m in matches]
+        view_inliers = [
+            [int(part.sum()) for part in np.split(sol.inlier_mask, np.cumsum(sizes)[:-1])]
+            for sol, sizes in zip(solutions, counts)
+        ]
         history.append(dict(num_hypotheses=n, num_kept=keep, kept_indices=order.tolist(),
                             scores=mean.tolist(), inliers=inliers, accepted=accepted,
-                            matches=[[len(uv) for uv, _ in m] for m in matches],
+                            matches=counts, view_inliers=view_inliers,
+                            view_logits=view_logits.tolist(),
                             crops=crops))
         last_view_caches = view_caches
         last_real_batch = real_batch

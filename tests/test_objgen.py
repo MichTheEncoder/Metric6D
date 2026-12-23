@@ -36,7 +36,8 @@ def test_templates():
 def test_single_view():
     K = np.array([[800, 0, 320], [0, 1250, 240], [0, 0, 1.0]])
     boxes = np.array([[370, 175, 430, 255]])
-    templates = Rotation.from_euler("z", [1, 0, 50, 120, 180, 240], degrees=True).as_matrix()
+    angles = np.array([1, 0, 50, 120, 180, 240])[:, None]
+    templates = Rotation.from_euler("z", angles, degrees=True).as_matrix()
     scores = np.array([0.91, 1, 0.8, 0.7, 0.6, 0.4])
     indices = rotation_nms_topk(templates, scores, 5)
     np.testing.assert_array_equal(indices, [1, 2, 3, 4, 5])

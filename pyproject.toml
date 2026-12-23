@@ -13,7 +13,7 @@ dependencies = [
     "numpy",
     "scipy",
     "pillow",
-    "opencv-python-headless",
+    "opencv-python",
     "trimesh",
     "pyyaml",
     "transformers>=5.0.0",
