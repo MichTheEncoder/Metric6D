@@ -184,7 +184,8 @@ def create_app(
             if len(parts) == 3:
                 sym = parts
         try:
-            rec = library.upload_asset(
+            rec = await asyncio.to_thread(
+                library.upload_asset,
                 file.filename or "upload.glb",
                 raw,
                 name=name,
@@ -357,7 +358,10 @@ def create_app(
             async with send_lock:
                 await websocket.send_json(payload)
 
-        await send_json_safe({"type": "status", **engine.status_dict()})
+        try:
+            await send_json_safe({"type": "status", **await asyncio.to_thread(engine.status_dict)})
+        except WebSocketDisconnect:  # the client left while the engine was busy
+            return
 
         latest_slot: dict[str, Any] = {"seq": 0, "jpeg": None, "dropped": 0}
         frame_event = asyncio.Event()
@@ -477,12 +481,12 @@ def create_app(
                             await send_json_safe({"type": "busy", "message": "SAM 3 分割与 6DoF 锁姿中..."})
                             res = await asyncio.to_thread(engine.handle_click, x_n, y_n, replace=replace)
                             await send_json_safe({"type": "click_result", **res})
-                            await send_json_safe({"type": "status", **engine.status_dict()})
+                            await send_json_safe({"type": "status", **await asyncio.to_thread(engine.status_dict)})
                         elif cmd == "lock_guide":
                             await send_json_safe({"type": "busy", "message": "引导框 6DoF 锁姿中..."})
                             res = await asyncio.to_thread(engine.lock_guide_now)
                             await send_json_safe({"type": "click_result", **res})
-                            await send_json_safe({"type": "status", **engine.status_dict()})
+                            await send_json_safe({"type": "status", **await asyncio.to_thread(engine.status_dict)})
                     except WebSocketDisconnect:
                         break
                     except Exception as e:

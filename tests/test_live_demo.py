@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import struct
 import sys
+import threading
 
 import cv2
 from fastapi.testclient import TestClient
@@ -124,3 +126,88 @@ def test_websocket_protocol_and_idle_frame_flow(tmp_path: Path) -> None:
         ws.send_text(json.dumps({"cmd": "reset"}))
         rst_msg = ws.receive_json()
         assert rst_msg["type"] == "status"
+
+@pytest.fixture
+def live_app(tmp_path: Path):
+    lib = AssetLibrary(
+        assets_dir=tmp_path / "assets",
+        robodojo_dir=tmp_path / "empty_rd",
+        robotwin_dir=tmp_path / "empty_rt",
+        curated_dir=tmp_path / "empty_cur",
+        auto_load=True,
+    )
+    engine = LiveTrackingEngine(lib, device="cpu", vram_profile="ultra_low")
+    # Entering the client runs all requests on one event loop, as on a real server.
+    with TestClient(create_app(lib, live_engine=engine)) as client:
+        yield client, engine, lib
+
+
+@contextmanager
+def _engine_busy(engine: LiveTrackingEngine):
+    """Hold the engine lock in another thread, as a long frame or model load does.
+
+    The lock is released after 10 s at the latest, so a blocked server fails the test instead of hanging it.
+    """
+    held, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with engine._lock:
+            held.set()
+            release.wait(10)
+
+    holder = threading.Thread(target=hold, daemon=True)
+    holder.start()
+    assert held.wait(10)
+    try:
+        yield holder
+    finally:
+        release.set()
+        holder.join()
+
+
+def test_new_connection_does_not_block_server_while_engine_is_busy(live_app) -> None:
+    client, engine, _ = live_app
+    with _engine_busy(engine) as holder, client.websocket_connect("/ws/track"):
+        assert client.get("/api/demo-videos").status_code == 200
+        assert holder.is_alive()  # answered while the engine was still busy
+
+
+@pytest.mark.parametrize("cmd, method", [("click", "handle_click"), ("lock_guide", "lock_guide_now")])
+def test_lock_on_commands_do_not_block_server_while_engine_is_busy(live_app, monkeypatch, cmd: str, method: str) -> None:
+    client, engine, _ = live_app
+    monkeypatch.setattr(engine, method, lambda *args, **kwargs: {"ok": True})
+    with client.websocket_connect("/ws/track") as ws:
+        assert ws.receive_json()["type"] == "status"
+        with _engine_busy(engine) as holder:
+            ws.send_text(json.dumps({"cmd": cmd}))
+            assert ws.receive_json()["type"] == "busy"
+            assert ws.receive_json()["type"] == "click_result"
+            assert client.get("/api/demo-videos").status_code == 200
+            assert holder.is_alive()
+        assert ws.receive_json()["type"] == "status"
+
+
+def test_upload_does_not_block_server(live_app, monkeypatch) -> None:
+    client, _, lib = live_app
+    started, release = threading.Event(), threading.Event()
+    status: list[int] = []
+
+    def slow_upload(*args, **kwargs):
+        started.set()
+        release.wait(10)
+        raise ValueError("stop here")
+
+    def upload() -> None:
+        status.append(client.post("/api/assets/upload", files={"file": ("a.ply", b"x")}).status_code)
+
+    monkeypatch.setattr(lib, "upload_asset", slow_upload)
+    uploader = threading.Thread(target=upload, daemon=True)
+    uploader.start()
+    try:
+        assert started.wait(10)
+        assert client.get("/api/demo-videos").status_code == 200
+        assert not status  # answered while the upload was still running
+    finally:
+        release.set()
+        uploader.join(10)
+    assert status == [400]
