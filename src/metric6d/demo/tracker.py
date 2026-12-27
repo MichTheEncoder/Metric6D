@@ -1271,7 +1271,7 @@ class VideoPoseTracker:
                         max_per_obj=max_per_obj, dark_lift=dark_lift, labels=labels,
                     )
                     if recov:
-                        active = recov
+                        active = self._merge_redetections(active, recov, max_per_obj=max_per_obj)
                         ms += ms_r
                         mode = "redetect"
 
