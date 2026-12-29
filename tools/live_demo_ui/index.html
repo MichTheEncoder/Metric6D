@@ -1,0 +1,556 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Metric6D · 3D 物体资产库与可视化工作台</title>
+  <link rel="stylesheet" href="/static/style.css?v=3" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-group">
+      <div class="brand-logo">M6D</div>
+      <div>
+        <div class="brand-title">Metric6D · 3D 资产管理工作台</div>
+        <div class="brand-sub">RoboDojo · RoboTwin · 实拍精选 · 自定义上传（零样本 6DoF 追踪资产库）</div>
+      </div>
+    </div>
+
+    <nav class="mode-tabs" aria-label="功能模块">
+      <button class="mode-tab active" id="tabAssets" type="button">3D 资产库</button>
+      <button class="mode-tab" id="tabTracking" type="button">实时摄像头追踪</button>
+      <button class="mode-tab disabled" type="button" title="即将上线：Phase 3 摄像头自建 3D 资产">摄像头建库 · Phase 3</button>
+    </nav>
+
+    <div class="header-actions">
+      <div class="stat-pills" id="headerStats">
+        <span class="stat-pill"><strong id="statTotal">-</strong> 资产</span>
+        <span class="stat-pill"><strong id="statThumb">-</strong> 缩略图</span>
+        <span class="stat-pill"><strong id="statGlb">-</strong> 标准 GLB</span>
+        <span class="stat-pill"><strong id="statBank">-</strong> 模板库</span>
+      </div>
+      <button class="btn btn-secondary" id="btnReindex" type="button" title="重新扫描本地 RoboDojo / RoboTwin / 精选目录">重新索引</button>
+      <button class="btn btn-primary" id="btnOpenUpload" type="button">+ 导入新 3D 资产</button>
+    </div>
+  </header>
+
+  <div id="assetView">
+  <section class="toolbar">
+    <div class="search-wrap">
+      <span class="search-icon">⌕</span>
+      <input
+        id="searchInput"
+        type="search"
+        placeholder="多关键词搜索：名称 / 容量 (500ml, 330ml) / 花纹颜色 (green cap, butterfly, red) / 材质 / 分类 / ID..."
+        autocomplete="off"
+      />
+      <button class="search-clear hidden" id="btnClearSearch" type="button" aria-label="清空搜索">×</button>
+    </div>
+
+    <div class="quick-hints" id="quickHints">
+      <span>快捷搜索：</span>
+      <button class="hint-chip" data-q="瓶子" type="button">瓶子</button>
+      <button class="hint-chip" data-q="500ml" type="button">500ml</button>
+      <button class="hint-chip" data-q="易拉罐" type="button">易拉罐</button>
+      <button class="hint-chip" data-q="马克杯" type="button">马克杯</button>
+      <button class="hint-chip" data-q="鼠标" type="button">鼠标</button>
+      <button class="hint-chip" data-q="锤子" type="button">锤子</button>
+      <button class="hint-chip" data-q="transparent" type="button">transparent</button>
+      <button class="hint-chip" data-q="green cap" type="button">green cap</button>
+    </div>
+
+    <div class="filter-row">
+      <div class="source-tabs" id="sourceTabs">
+        <button class="pill-tab active" data-source="all" type="button">全部 <span class="cnt" data-cnt="all">0</span></button>
+        <button class="pill-tab" data-source="curated" type="button">精选实拍 <span class="cnt" data-cnt="curated">0</span></button>
+        <button class="pill-tab" data-source="robodojo" type="button">RoboDojo <span class="cnt" data-cnt="robodojo">0</span></button>
+        <button class="pill-tab" data-source="robotwin" type="button">RoboTwin <span class="cnt" data-cnt="robotwin">0</span></button>
+        <button class="pill-tab" data-source="upload" type="button">我的上传 <span class="cnt" data-cnt="upload">0</span></button>
+      </div>
+
+      <div class="filter-controls">
+        <select id="categorySelect" title="按分类筛选">
+          <option value="">全部分类</option>
+        </select>
+
+        <div class="size-range" title="按物体最长边尺寸筛选 (mm)">
+          <input id="minSizeInput" type="number" min="0" step="10" placeholder="最小 mm" />
+          <span>–</span>
+          <input id="maxSizeInput" type="number" min="0" step="10" placeholder="最大 mm" />
+        </div>
+
+        <select id="sortSelect" title="排序方式">
+          <option value="featured">精选与图鉴优先</option>
+          <option value="size_asc">尺寸：小 → 大</option>
+          <option value="size_desc">尺寸：大 → 小</option>
+          <option value="name">名称：A → Z</option>
+          <option value="updated">最近更新</option>
+        </select>
+
+        <label class="toggle-check">
+          <input id="chkFeatured" type="checkbox" />
+          <span>仅精选</span>
+        </label>
+        <label class="toggle-check">
+          <input id="chkReady" type="checkbox" />
+          <span>仅已缓存 GLB</span>
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <main class="workspace">
+    <section class="catalog-pane">
+      <div class="catalog-meta">
+        <div id="resultSummary">正在加载资产库...</div>
+        <div class="pagination" id="paginationTop"></div>
+      </div>
+
+      <div class="card-grid" id="cardGrid"></div>
+
+      <div class="catalog-footer">
+        <div class="pagination" id="paginationBottom"></div>
+      </div>
+    </section>
+
+    <aside class="inspector-pane" id="inspectorPane">
+      <div class="inspector-empty" id="inspectorEmpty">
+        <div class="empty-cube">◇</div>
+        <h3>点击左侧任意物体卡片</h3>
+        <p>实时 360° 交互旋转查看 3D 网格与毫米尺寸标尺，核对容量、高度与表面花纹，并编辑 Metric6D 追踪参数。</p>
+      </div>
+
+      <div class="inspector-body hidden" id="inspectorBody">
+        <div class="inspector-head">
+          <div class="inspector-title-wrap">
+            <div class="inspector-badges" id="inspBadges"></div>
+            <h2 id="inspTitle">-</h2>
+            <div class="inspector-sub" id="inspSubtitle">-</div>
+          </div>
+          <button class="icon-btn" id="btnFavToggle" type="button" title="设为精选 / 取消精选">☆</button>
+        </div>
+
+        <div class="viewer-card">
+          <div class="viewer-canvas-wrap" id="viewerContainer">
+            <div class="viewer-overlay hidden" id="viewerLoading">
+              <div class="spinner"></div>
+              <div id="viewerLoadingText">正在加载 3D 网格...</div>
+            </div>
+            <div class="viewer-hud-top" id="viewerHudDims">-</div>
+            <div class="viewer-hud-bottom" id="viewerHudMeta">左键旋转 · 滚轮缩放 · 右键平移</div>
+          </div>
+          <div class="viewer-controls">
+            <button class="vbtn active" id="vBtnBbox" type="button">包围盒标尺</button>
+            <button class="vbtn" id="vBtnWire" type="button">线框</button>
+            <button class="vbtn active" id="vBtnAxes" type="button">坐标轴/对称轴</button>
+            <button class="vbtn active" id="vBtnSpin" type="button">自动旋转</button>
+            <button class="vbtn" id="vBtnReset" type="button">重置视角</button>
+          </div>
+        </div>
+
+        <form class="spec-form" id="specForm">
+          <div class="spec-section">
+            <div class="spec-section-title">物理尺寸与规格（核对同款实物核心依据）</div>
+            <div class="dim-kpi-row">
+              <div class="dim-kpi">
+                <span>包围盒 (W×H×D)</span>
+                <strong id="kpiExtents">-</strong>
+              </div>
+              <div class="dim-kpi">
+                <span>最长边 / 高度</span>
+                <strong id="kpiMaxExt">-</strong>
+              </div>
+              <div class="dim-kpi">
+                <span>等效直径 Ø</span>
+                <strong id="kpiDiam">-</strong>
+              </div>
+            </div>
+
+            <div class="form-grid-2">
+              <label>
+                <span>中文名称</span>
+                <input id="fNameZh" type="text" placeholder="如：东方树叶 500ml 茉莉花茶" />
+              </label>
+              <label>
+                <span>英文 / 原始名称</span>
+                <input id="fName" type="text" />
+              </label>
+            </div>
+
+            <div class="form-grid-3">
+              <label>
+                <span>分类</span>
+                <input id="fCategory" type="text" />
+              </label>
+              <label>
+                <span>容量 / 规格</span>
+                <input id="fCapacity" type="text" placeholder="如 500ml / 330ml" />
+              </label>
+              <label>
+                <span>质量 (kg)</span>
+                <input id="fMass" type="number" step="0.01" min="0" placeholder="可选" />
+              </label>
+            </div>
+
+            <div class="rescale-row">
+              <label>
+                <span>按实物最长边重新缩放校准 (mm)</span>
+                <input id="fRescaleMm" type="number" step="0.5" min="1" placeholder="留空则保持当前尺寸" />
+              </label>
+            </div>
+          </div>
+
+          <div class="spec-section">
+            <div class="spec-section-title">外观花纹、标签与材质描述</div>
+            <label>
+              <span>表面花纹 / 标签 / 瓶盖特征</span>
+              <textarea id="fPattern" rows="2" placeholder="如：白色标签绿字蓝蝴蝶，银色旋盖，透明八角瓶身"></textarea>
+            </label>
+            <div class="form-grid-3">
+              <label>
+                <span>颜色标签 (逗号分隔)</span>
+                <input id="fColors" type="text" placeholder="green, white, silver" />
+              </label>
+              <label>
+                <span>材质 (逗号分隔)</span>
+                <input id="fMaterials" type="text" placeholder="plastic, metal" />
+              </label>
+              <label>
+                <span>外形特征 (逗号分隔)</span>
+                <input id="fShapes" type="text" placeholder="cylindrical, narrow neck" />
+              </label>
+            </div>
+            <label>
+              <span>完整说明 / 备注</span>
+              <textarea id="fDescription" rows="2" placeholder="补充型号、包装版本、实拍注意点等"></textarea>
+            </label>
+          </div>
+
+          <div class="spec-section">
+            <div class="spec-section-title">Metric6D 6DoF 追踪参数</div>
+            <div class="form-grid-2">
+              <label>
+                <span>SAM 3 提示词 (逗号分隔)</span>
+                <input id="fPrompts" type="text" placeholder="bottle, tea bottle" />
+              </label>
+              <label>
+                <span>轴对称偏航锁 (Symmetry Axis)</span>
+                <select id="fSymmetry">
+                  <option value="none">关闭（非对称物体）</option>
+                  <option value="y">绕 Y 轴对称 [0, 1, 0]（常见竖直瓶/罐/杯）</option>
+                  <option value="z">绕 Z 轴对称 [0, 0, 1]</option>
+                  <option value="x">绕 X 轴对称 [1, 0, 0]</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div class="action-bar">
+            <button class="btn btn-track" type="button" id="btnTrackThisAsset">🎯 开始实时追踪</button>
+            <button class="btn btn-primary" type="submit" id="btnSaveSpec">保存规格</button>
+            <button class="btn btn-secondary" type="button" id="btnOpenClone">复制并改尺寸</button>
+            <button class="btn btn-secondary" type="button" id="btnBuildBank">预建 600 模板库</button>
+            <a class="btn btn-secondary" id="btnDownloadGlb" href="#" download>下载标准 GLB</a>
+            <button class="btn btn-danger hidden" type="button" id="btnDeleteAsset">删除</button>
+          </div>
+        </form>
+      </div>
+    </aside>
+  </main>
+  </div>
+
+  <!-- Live 6DoF Tracking Workspace (Phase 2) -->
+  <section class="tracking-view hidden" id="trackingView">
+    <aside class="live-sidebar">
+      <div class="live-panel">
+        <div class="live-panel-head">
+          <span>1 · 目标追踪资产</span>
+          <button class="btn-link" id="btnChangeAsset" type="button">更换资产</button>
+        </div>
+        <div class="live-asset-empty" id="liveAssetEmpty">
+          <p>尚未选择要追踪的 3D 物体</p>
+          <button class="btn btn-primary" id="btnPickAssetEmpty" type="button">从 1,521 件资产库中选择</button>
+        </div>
+        <div class="live-asset-card hidden" id="liveAssetCard">
+          <img id="liveAssetThumb" src="" alt="" />
+          <div class="live-asset-card-info">
+            <div class="live-asset-name" id="liveAssetName">-</div>
+            <div class="live-asset-meta" id="liveAssetMeta">-</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="live-panel">
+        <div class="live-panel-head"><span>2 · 摄像头 / 视频源</span></div>
+        <label class="live-field">
+          <span>摄像头设备</span>
+          <select id="liveCamSelect">
+            <option value="">正在枚举摄像头...</option>
+          </select>
+        </label>
+        <div class="form-grid-2">
+          <label class="live-field">
+            <span>采集分辨率</span>
+            <select id="liveResSelect">
+              <option value="640x480" selected>640×480 (推荐高速)</option>
+              <option value="960x540">960×540 (清晰)</option>
+            </select>
+          </label>
+          <label class="live-field">
+            <span>同款追踪上限</span>
+            <select id="liveMaxInst">
+              <option value="1" selected>1 个目标（单目标稳定模式）</option>
+            </select>
+          </label>
+        </div>
+        <div class="live-btn-row">
+          <button class="btn btn-primary" id="btnStartCam" type="button">开启摄像头</button>
+          <button class="btn btn-danger" id="btnStopStream" type="button" disabled>停止</button>
+        </div>
+
+        <div class="live-divider">或无摄像头时用实拍视频测试</div>
+        <div class="live-demo-row">
+          <select id="liveDemoVideoSelect">
+            <option value="">加载测试视频列表...</option>
+          </select>
+          <button class="btn btn-secondary" id="btnPlayDemoVideo" type="button">播放</button>
+        </div>
+        <label class="live-upload-video">
+          <span>导入本地 MP4 模拟测试流</span>
+          <input id="liveLocalVideoFile" type="file" accept="video/*" />
+        </label>
+      </div>
+
+      <div class="live-panel">
+        <div class="live-panel-head"><span>3 · 锁姿方式与参数</span></div>
+        <div class="seg-control" id="lockModeSeg">
+          <button class="seg-btn active" data-mode="auto" type="button" title="放进镜头自动用 SAM 3 锁姿，之后纯 Metric6D 追踪">自动 Auto</button>
+          <button class="seg-btn" data-mode="click" type="button" title="鼠标点击画面中物体，0.3 秒精确锁姿">点击 Click</button>
+          <button class="seg-btn" data-mode="guide" type="button" title="零 SAM 3，对准中央青色线框秒锁（低显存极速）">引导框 Guide</button>
+        </div>
+
+        <div class="guide-controls hidden" id="guideControlsWrap">
+          <label class="slider-field">
+            <span>引导框水平转角 <strong id="guideYawVal">0°</strong></span>
+            <input id="guideYawSlider" type="range" min="-180" max="180" step="5" value="0" />
+          </label>
+          <label class="slider-field">
+            <span>引导框俯仰角 <strong id="guidePitchVal">12°</strong></span>
+            <input id="guidePitchSlider" type="range" min="-60" max="60" step="3" value="12" />
+          </label>
+          <button class="btn btn-track" id="btnLockGuideNow" type="button">立即吸锁引导框 (Space)</button>
+        </div>
+
+        <label class="slider-field">
+          <span>相机水平视场角 FOV <strong id="liveFovVal">62°</strong></span>
+          <input id="liveFovSlider" type="range" min="35" max="85" step="1" value="62" />
+        </label>
+
+        <div class="live-checks">
+          <label class="toggle-check"><input id="chkSyncFrames" type="checkbox" checked /><span>帧同步零拖影 (Synced)</span></label>
+          <label class="toggle-check"><input id="chkFastMotion" type="checkbox" checked /><span>高速防丢跟 (Fast Motion)</span></label>
+          <label class="toggle-check"><input id="chkSymLock" type="checkbox" /><span>对称轴锁偏航 (静态防抖)</span></label>
+          <label class="toggle-check"><input id="chkShowEdges" type="checkbox" checked /><span>霓虹轮廓线 (Glow Edges)</span></label>
+          <label class="toggle-check"><input id="chkShowFill" type="checkbox" checked /><span>轻透 3D 渲染 (16% Fill)</span></label>
+          <label class="toggle-check"><input id="chkShowAxes" type="checkbox" checked /><span>3D 坐标三轴 (XYZ Axes)</span></label>
+          <label class="toggle-check"><input id="chkShowHud" type="checkbox" /><span>2D 角框标签</span></label>
+          <label class="toggle-check"><input id="chkMirror" type="checkbox" /><span>画面水平镜像</span></label>
+        </div>
+      </div>
+    </aside>
+
+    <section class="live-main">
+      <div class="live-statusbar">
+        <div class="live-status-left">
+          <span class="live-state-pill state-idle" id="liveStatePill">IDLE</span>
+          <span class="live-status-msg" id="liveStatusMsg">请先在左侧选择目标资产，然后开启摄像头或播放测试视频</span>
+        </div>
+        <div class="live-status-right">
+          <span class="tel-pill" title="客户端实测收到位姿的实时流帧率">流 <strong id="telFps">0.0 FPS</strong></span>
+          <span class="tel-pill" title="服务端 GPU 单帧 6DoF 推理耗时">GPU <strong id="telLatency">0.0 ms</strong></span>
+          <span class="tel-pill" title="发帧到收到位姿的端到端往返耗时">RTT <strong id="telRtt">0 ms</strong></span>
+          <span class="tel-pill">目标 <strong id="telCount">0</strong></span>
+          <button class="btn btn-secondary btn-sm" id="btnResetTrack" type="button">重新锁姿</button>
+          <button class="btn btn-secondary btn-sm" id="btnSnapshot" type="button">截图</button>
+        </div>
+      </div>
+
+      <div class="live-stage" id="liveStage">
+        <div class="live-empty-hint" id="liveEmptyHint">
+          <div class="empty-cube">◎</div>
+          <h3>实时 6DoF 追踪画面</h3>
+          <p>1. 左侧选择目标 3D 资产（或从资产库点击「开始实时追踪」）<br/>2. 点击「开启摄像头」或「播放测试视频」<br/>3. 自动识别锁姿，或随时点击画面中的物体强制锁定</p>
+        </div>
+        <div class="live-frame-wrap" id="liveFrameWrap">
+          <video id="liveVideo" autoplay playsinline muted></video>
+          <canvas id="liveFrameCanvas"></canvas>
+          <canvas id="liveArCanvas"></canvas>
+          <canvas id="liveHudCanvas"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <aside class="live-right">
+      <div class="live-panel twin-panel">
+        <div class="live-panel-head">
+          <span>实时 3D 数字孪生</span>
+          <button class="btn-link" id="btnTwinReset" type="button">重置视角</button>
+        </div>
+        <div class="twin-container" id="twinContainer"></div>
+      </div>
+
+      <div class="live-panel">
+        <div class="live-panel-head">
+          <span>实时 6DoF 姿态遥测</span>
+          <span class="server-tag" id="liveServerInfo">-</span>
+        </div>
+        <div class="tel-grid">
+          <div class="tel-card">
+            <span>平移 Position (X, Y, Z mm)</span>
+            <strong id="telPos">-</strong>
+          </div>
+          <div class="tel-card">
+            <span>旋转 Rotation (R, P, Y)</span>
+            <strong id="telRot">-</strong>
+          </div>
+          <div class="tel-card">
+            <span>校准置信度 Confidence</span>
+            <strong id="telConfText">-</strong>
+            <div class="conf-bar-bg"><div class="conf-bar-fill" id="telConfBar"></div></div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </section>
+
+  <!-- Upload Modal -->
+  <div class="modal-backdrop hidden" id="uploadModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>导入新 3D 物体资产</h3>
+        <button class="icon-btn" id="btnCloseUpload" type="button">×</button>
+      </div>
+      <form id="uploadForm" class="modal-body">
+        <div class="dropzone" id="uploadDropzone">
+          <input id="uploadFile" type="file" accept=".glb,.gltf,.obj,.ply,.stl,.usdz,.usd" required />
+          <div class="dropzone-title">拖拽 3D 文件到此处，或点击选择</div>
+          <div class="dropzone-sub">支持 .glb / .gltf / .obj / .ply / .stl / .usdz，入库自动居中规范化为毫米级 GLB</div>
+          <div class="dropzone-file" id="uploadFileName">尚未选择文件</div>
+        </div>
+
+        <div class="form-grid-2">
+          <label>
+            <span>中文名称</span>
+            <input name="name_zh" type="text" placeholder="如：农夫山泉 550ml" />
+          </label>
+          <label>
+            <span>英文名称</span>
+            <input name="name" type="text" placeholder="如：Nongfu Spring 550ml" />
+          </label>
+        </div>
+
+        <div class="form-grid-3">
+          <label>
+            <span>分类</span>
+            <input name="category" type="text" value="bottle" />
+          </label>
+          <label>
+            <span>容量 / 规格</span>
+            <input name="capacity_spec" type="text" placeholder="550ml" />
+          </label>
+          <label>
+            <span>尺度换算方式</span>
+            <select name="unit_mode" id="uploadUnitMode">
+              <option value="auto">自动推断 (m / mm)</option>
+              <option value="target">按实物最长边精确指定 (mm)</option>
+              <option value="m">原始为米 (×1000)</option>
+              <option value="mm">原始为毫米 (×1)</option>
+            </select>
+          </label>
+        </div>
+
+        <label id="uploadTargetWrap" class="hidden">
+          <span>实物最长边 / 高度 (mm)</span>
+          <input name="target_max_extent_mm" type="number" step="0.5" min="1" placeholder="例如：204" />
+        </label>
+
+        <label>
+          <span>表面花纹 / 标签 / 外观特征</span>
+          <input name="pattern_notes" type="text" placeholder="如：红白标签、红色旋盖、圆柱透明瓶" />
+        </label>
+
+        <div class="form-grid-2">
+          <label>
+            <span>SAM 3 提示词 (逗号分隔)</span>
+            <input name="prompts" type="text" placeholder="bottle, water bottle" />
+          </label>
+          <label>
+            <span>轴对称偏航锁</span>
+            <select name="symmetry_axis">
+              <option value="none">关闭</option>
+              <option value="0,1,0">Y 轴对称 [0, 1, 0]</option>
+              <option value="0,0,1">Z 轴对称 [0, 0, 1]</option>
+              <option value="1,0,0">X 轴对称 [1, 0, 0]</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="modal-actions">
+          <button class="btn btn-secondary" type="button" id="btnCancelUpload">取消</button>
+          <button class="btn btn-primary" type="submit" id="btnSubmitUpload">规范化并入库</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Clone Modal -->
+  <div class="modal-backdrop hidden" id="cloneModal">
+    <div class="modal-card modal-sm">
+      <div class="modal-head">
+        <h3>复制为新尺寸 / 容量变体</h3>
+        <button class="icon-btn" id="btnCloseClone" type="button">×</button>
+      </div>
+      <form id="cloneForm" class="modal-body">
+        <p class="modal-hint">基于当前 3D 网格快速复制一份新资产并按真实尺寸等比缩放（例如把 500ml 瓶改为 900ml 大瓶）。</p>
+        <label>
+          <span>新资产中文名称</span>
+          <input id="cNameZh" type="text" required />
+        </label>
+        <label>
+          <span>新资产英文名称</span>
+          <input id="cName" type="text" required />
+        </label>
+        <div class="form-grid-2">
+          <label>
+            <span>新容量 / 规格</span>
+            <input id="cCapacity" type="text" placeholder="如 900ml" />
+          </label>
+          <label>
+            <span>新实物最长边 (mm)</span>
+            <input id="cTargetMm" type="number" step="0.5" min="1" placeholder="如 255" />
+          </label>
+        </div>
+        <label>
+          <span>花纹 / 包装备注</span>
+          <input id="cPattern" type="text" />
+        </label>
+        <div class="modal-actions">
+          <button class="btn btn-secondary" type="button" id="btnCancelClone">取消</button>
+          <button class="btn btn-primary" type="submit" id="btnSubmitClone">创建副本</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script type="module" src="/static/app.js?v=5"></script>
+</body>
+</html>

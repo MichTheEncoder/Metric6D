@@ -88,6 +88,46 @@ def test_box_ap():
     assert detection_ap([pred, dict(pred, im_id=0, score=1)], [GT]) == 0.5
 
 
+def test_ignored_ground_truth():
+    """BOP toolkit: detections matched to GT below 10% visibility are neither TP nor FP."""
+    hidden = dict(GT, t=[300, 0, 500], bbox=[100, 0, 10, 10], ignore=True)
+    on_hidden = dict(hidden, score=0.9)
+    pred = dict(GT, score=0.8)
+    gt = [GT, hidden]
+    K = np.array([[500., 0, 320], [0, 500., 240], [0, 0, 1]])
+    gt_k = [dict(row, K=K, image_width=640) for row in gt]
+    metrics = evaluate_pose_ap([on_hidden, pred], gt_k, MODELS)
+    assert metrics["ap_mm"] == metrics["ap_mssd"] == metrics["ap_mspd"] == 1
+    assert detection_ap([on_hidden, pred], gt) == 1
+    # Missing an ignored instance costs no recall.
+    assert evaluate_pose_ap([pred], gt, MODELS)["ap_mm"] == 1
+    assert detection_ap([pred], gt) == 1
+    # One ignored instance absorbs one detection. Duplicates and other errors remain FPs.
+    duplicate = dict(on_hidden, score=0.85)
+    assert evaluate_pose_ap([on_hidden, duplicate, pred], gt, MODELS)["ap_mm"] == 0.5
+    assert detection_ap([on_hidden, duplicate, pred], gt) == 0.5
+    # The match is decided per threshold: 11 mm off is ignored only from 12 mm on.
+    near_hidden = dict(on_hidden, t=[300, 11, 500])
+    by_mm = evaluate_pose_ap([near_hidden, pred], gt, MODELS)["ap_by_mm"]
+    assert by_mm["10"] == 0.5 and by_mm["12"] == 1
+    # Classes with only ignored instances are left out of the class mean.
+    other = dict(hidden, obj_id=2)
+    models = {1: MODELS[1], 2: MODELS[1]}
+    assert evaluate_pose_ap([pred, dict(other, score=1)], [GT, other], models)["ap_mm"] == 1
+    with pytest.raises(ValueError, match="No ground truth"):
+        evaluate_pose_ap([on_hidden], [hidden], MODELS)
+
+
+def test_ignored_match_priority():
+    # Poses match the closest GT (BOP toolkit), boxes prefer a regular GT (COCO).
+    hidden = dict(GT, t=[1, 0, 500], bbox=[0, 0, 10, 10], ignore=True)
+    regular = dict(GT, bbox=[0, 0, 10, 9])
+    pred = dict(hidden, score=1, ignore=False)
+    assert evaluate_pose_ap([pred], [regular, hidden], MODELS)["ap_mm"] == 0
+    # IoU 0.9 with the regular box: matched up to 0.90, absorbed by the hidden box at 0.95.
+    assert detection_ap([pred], [regular, hidden]) == pytest.approx(0.9)
+
+
 def test_csv(tmp_path):
     path = tmp_path / "poses.csv"
     write_bop_pose_csv([dict(GT, score=.99, time=.005)], path)
@@ -218,6 +258,55 @@ def test_cli_roundtrip(tmp_path):
     assert full_metrics["max_vertices"] == 0
     assert full_metrics["ap_mspd"] == pytest.approx(1.0)
     assert full_metrics["ap_bop"] == pytest.approx(1.0)
+
+
+def test_tools_ignore_low_visibility_gt(tmp_path):
+    """A correct pose on a barely visible instance must not lower the AP of any entry point."""
+    import cv2
+
+    from tools.eval_bop import _targets
+    from tools.merge_bop_shards import merge_shards
+
+    scene, _ = _scene(tmp_path)
+    cv2.imwrite(str(scene / "rgb" / "000002.png"), np.zeros((32, 32, 3), dtype=np.uint8))
+    hidden = dict(GT, t=[300, 0, 500], bbox=[100, 0, 10, 10])
+    rows = [GT, hidden]
+    (scene / "scene_gt.json").write_text(json.dumps({"2": [
+        dict(obj_id=1, cam_R_m2c=r["R"].ravel().tolist(), cam_t_m2c=r["t"]) for r in rows]}))
+    (scene / "scene_gt_info.json").write_text(json.dumps({"2": [
+        dict(bbox_visib=r["bbox"], visib_fract=v) for r, v in zip(rows, (0.1, 0.05))]}))
+    folder = tmp_path / "models_eval"
+    folder.mkdir()
+    (folder / "models_info.json").write_text(json.dumps({"1": {"diameter": 100}}))
+    trimesh.creation.box().export(folder / "obj_000001.ply")
+
+    frame, = iter_bop_scenes(tmp_path, "val")
+    assert [row["ignore"] for row in _targets(frame, "", [1], 0.1)] == [False, True]
+
+    shard = tmp_path / "shards" / "s0.csv"
+    write_bop_pose_csv([dict(hidden, score=0.9, time=1.0), dict(GT, score=0.8, time=1.0)], shard)
+    boxes = [dict(scene_id=0, im_id=2, obj_id=1, score=s, bbox=r["bbox"])
+             for r, s in ((hidden, 0.9), (GT, 0.8))]
+    box_path = shard.with_name("s0_boxes.json")
+    box_path.write_text(json.dumps(boxes))
+    shard.with_suffix(".json").write_text(json.dumps({
+        "dataset": tmp_path.name, "split": "val", "camera": "", "min_visib": 0.1,
+        "obj_ids": [1], "max_vertices": 0,
+        "frames": [{"scene_id": 0, "im_id": 2, "total_s": 1.0}],
+    }))
+    merged = merge_shards(str(tmp_path), [shard.with_suffix(".json")], "merged",
+                          output_dir=tmp_path / "out", workers=1)
+    assert (merged["n_gt"], merged["n_gt_boxes"]) == (1, 1)
+    assert merged["ap_mm"] == merged["ap_bop"] == merged["ap_2d"] == 1
+
+    output = tmp_path / "metrics.json"
+    cli = [sys.executable, get_paths()["repo_root"] / "tools" / "score_bop_csv.py",
+           "--dataset-dir", tmp_path, "--output", output]
+    for mode, metric in ((["--predictions", shard], "ap_bop"), (["--predictions", box_path], "ap_2d"),
+                         (["--oracle-gt"], "ap_bop")):
+        subprocess.run(cli + mode, check=True)
+        scored = json.loads(output.read_text())
+        assert scored[metric] == 1 and scored["n_gt"] == 1
 
 
 def test_merge_shards_skips_metadata_only_frames(tmp_path, monkeypatch):

@@ -131,10 +131,13 @@ def _targets(frame, ref, ids, min_visib):
     for i, pose in enumerate(view["gt"]):
         obj = int(pose["obj_id"])
         info = view["gt_info"][i] if view["gt_info"] else {}
-        if obj not in ids or info.get("visib_fract", 1) < min_visib:
+        if obj not in ids:
             continue
+        # Barely visible instances stay as "ignore" rows: as in the BOP toolkit,
+        # finding one is neither a true nor a false positive.
         row = dict(scene_id=frame["scene_id"], im_id=frame["im_id"], obj_id=obj,
-                   R=np.reshape(pose["cam_R_m2c"], (3, 3)), t=np.reshape(pose["cam_t_m2c"], 3))
+                   R=np.reshape(pose["cam_R_m2c"], (3, 3)), t=np.reshape(pose["cam_t_m2c"], 3),
+                   ignore=info.get("visib_fract", 1) < min_visib)
         box = info.get("bbox_visib", info.get("bbox_obj"))
         if box and min(box[2:]) > 0:
             row["bbox"] = box
@@ -550,6 +553,7 @@ def evaluate(args):
             row["K"] = views[camera]["K"]
             row["image_width"] = ref_w
         targets.extend(frame_gt)
+        frame_gt = [row for row in frame_gt if not row["ignore"]]
         Ks = [views[s]["K"] for s in names]
         Ts = [views[s]["T_cw"] for s in names] if multi else [np.eye(4)]
         rgbd_refiner = None
@@ -796,14 +800,16 @@ def evaluate(args):
                 flush=True,
             )
 
-    if not times or (mode == "perturbed_gt" and not targets):
+    n_gt = sum(not r["ignore"] for r in targets)
+    if not times or (mode == "perturbed_gt" and not n_gt):
         raise ValueError("No frames or no eligible ground truth for perturbed GT evaluation")
     gt_boxes = [r for r in targets if "bbox" in r]
+    n_gt_boxes = sum(not r["ignore"] for r in gt_boxes)
     report = dict(dataset=root.name, split=split, mode=mode, camera=reported_camera,
                   model_name=cfg.get("model_name", "Metric6D"),
                   refiner_step=step, refiner_stage=cfg.get("stage"),
-                  n_frames=len(times), n_predictions=len(poses), n_gt=len(targets),
-                  n_detections=len(boxes), n_gt_boxes=len(gt_boxes), obj_ids=ids,
+                  n_frames=len(times), n_predictions=len(poses), n_gt=n_gt,
+                  n_detections=len(boxes), n_gt_boxes=n_gt_boxes, obj_ids=ids,
                   min_visib=args.min_visib, max_vertices=args.max_vertices,
                   num_scales=args.num_scales, num_templates=args.num_templates,
                   num_refine_iters=args.num_refine_iters, min_views=args.min_views,
@@ -811,9 +817,9 @@ def evaluate(args):
                   cross_object_nms_iou=cross_nms,
                   max_detections=args.max_detections, runtime_by_scene=runtime, frames=times,
                   ap_mm=None, ap_mssd=None, ap_2d=None)
-    if targets and not args.skip_metrics:
+    if n_gt and not args.skip_metrics:
         report.update(evaluate_pose_ap(poses, targets, models, max_vertices=args.max_vertices))
-    if gt_boxes and not args.skip_metrics:
+    if n_gt_boxes and not args.skip_metrics:
         report["ap_2d"] = detection_ap(boxes, gt_boxes)
     report["box_source"] = "oracle_gt" if mode == "perturbed_gt" else mode
     if args.num_shards > 1:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from time import perf_counter
 from typing import Iterator
@@ -11,6 +11,7 @@ from typing import Iterator
 import cv2
 import numpy as np
 import torch
+from scipy.optimize import linear_sum_assignment
 from scipy.spatial.transform import Rotation, Slerp
 from scipy.special import expit
 
@@ -626,6 +627,7 @@ class VideoPoseTracker:
         fallback_rot_deg: float = 15.0,
         fallback_trans_ratio: float = 0.25,
         batch_chunk: int = 16,
+        live_budget: bool = False,
     ) -> tuple[list[TrackState], float]:
         """Real-time batched cross-object 1-iter tracker with LM-first PnP and on-demand fallback.
 
@@ -794,17 +796,27 @@ class VideoPoseTracker:
             pnp_ok = sol.success and (sol.num_inliers >= 6) and (t_new[2] > 30.0) and (jump <= jump_limit)
             logit = pre_logit
 
-            weak_pnp = (not pnp_ok) or (sol.num_inliers < fallback_inliers)
+            eff_fallback_inliers = min(fallback_inliers, 6) if live_budget else fallback_inliers
+            weak_pnp = (not pnp_ok) or (sol.num_inliers < eff_fallback_inliers)
             low_score = pre_logit < min_keep_logit
             base_l = self._logit_baseline.get(tr.track_id)
-            rel_drop = (base_l is not None) and (
-                (pre_logit < base_l - 1.80)
-                or (pre_logit < base_l - 1.20 and (not pnp_ok or sol.reproj_error_px > 2.2))
-            )
-            rt_burst_thresh = burst_trigger_logit if base_l is None else min(burst_trigger_logit, base_l - 1.20)
-            fast_dip = fast_motion and (
-                rel_drop or (pre_logit < min(burst_trigger_logit, -1.5) and sol.num_inliers < max(fallback_inliers * 3, 40))
-            )
+            if live_budget:
+                # Live webcam streams see natural lighting/specular flicker: only rescue on real drops.
+                rel_drop = (base_l is not None) and (
+                    (pre_logit < base_l - 2.60)
+                    or (pre_logit < base_l - 2.10 and sol.reproj_error_px > 3.6)
+                )
+                rt_burst_thresh = -10.0
+                fast_dip = fast_motion and rel_drop
+            else:
+                rel_drop = (base_l is not None) and (
+                    (pre_logit < base_l - 1.80)
+                    or (pre_logit < base_l - 1.20 and (not pnp_ok or sol.reproj_error_px > 2.2))
+                )
+                rt_burst_thresh = burst_trigger_logit if base_l is None else min(burst_trigger_logit, base_l - 1.20)
+                fast_dip = fast_motion and (
+                    rel_drop or (pre_logit < min(burst_trigger_logit, -1.5) and sol.num_inliers < max(fallback_inliers * 3, 40))
+                )
             need_rescue = weak_pnp or low_score or fast_dip
             need_polish = (
                 (not need_rescue)
@@ -812,16 +824,45 @@ class VideoPoseTracker:
             )
 
             if need_rescue:
-                R_new, t_new, logit = self._track_single_fallback(
-                    img_gpu,
-                    K_np,
-                    tr,
-                    num_iters=3 if fast_motion else 2,
-                    pad_scale=max(pad_scale, 1.50),
-                    fast_motion=fast_motion,
-                    burst_trigger_logit=rt_burst_thresh,
-                    extra_init=(R_new, t_new) if pnp_ok else None,
-                )
+                if live_budget:
+                    # Latency-bounded 1-iter rescue (<= ~95 ms max) to prevent multi-second death spirals.
+                    seeds_live: list[tuple[np.ndarray, np.ndarray]] = [(tr.R, tr.t)]
+                    if pnp_ok:
+                        seeds_live.append((R_new, t_new))
+                    elif tr.R_vel is not None:
+                        seeds_live.append(tr.predict_next_pose(vel_damp=0.90))
+                    res_l = refine_object_multiview(
+                        self.refiner,
+                        self.renderer,
+                        mesh,
+                        [img_gpu],
+                        [K_np],
+                        [eye4],
+                        seeds_live,
+                        num_iters=1,
+                        prune_ratio=0.0,
+                        crop_size=self.crop_size,
+                        pad_scale=max(pad_scale, 1.50),
+                        ransac_thresh_crop_px=self.ransac_thresh_crop_px,
+                        post_pnp_rescore=False,
+                        batch_views=True,
+                        dedup_pnp=True,
+                    )
+                    if np.isfinite(res_l.best_score):
+                        R_new = _orthonormalize(res_l.best_R)
+                        t_new = np.asarray(res_l.best_t, dtype=np.float64).reshape(3)
+                        logit = float(res_l.best_score)
+                else:
+                    R_new, t_new, logit = self._track_single_fallback(
+                        img_gpu,
+                        K_np,
+                        tr,
+                        num_iters=3 if fast_motion else 2,
+                        pad_scale=max(pad_scale, 1.50),
+                        fast_motion=fast_motion,
+                        burst_trigger_logit=rt_burst_thresh,
+                        extra_init=(R_new, t_new) if pnp_ok else None,
+                    )
                 jump = float(np.linalg.norm(t_new - tr.t))
                 valid = (logit >= min_keep_logit) and (t_new[2] > 30.0) and (jump <= jump_limit)
             elif need_polish:
@@ -926,6 +967,9 @@ class VideoPoseTracker:
         fast_motion: bool = False,
         burst_trigger_logit: float = -0.35,
         realtime: bool = False,
+        fallback_rot_deg: float = 15.0,
+        fallback_trans_ratio: float = 0.25,
+        live_budget: bool = False,
     ) -> tuple[list[TrackState], float]:
         """Advance all active tracks by one frame using Metric6D refinement only (no detector)."""
         if realtime:
@@ -939,6 +983,9 @@ class VideoPoseTracker:
                 pad_scale=pad_scale,
                 fast_motion=fast_motion,
                 burst_trigger_logit=burst_trigger_logit,
+                fallback_rot_deg=fallback_rot_deg,
+                fallback_trans_ratio=fallback_trans_ratio,
+                live_budget=live_budget,
             )
         t0 = perf_counter()
         eye4 = np.eye(4, dtype=np.float64)
@@ -1069,6 +1116,71 @@ class VideoPoseTracker:
             torch.cuda.synchronize(self.device)
         return updated, (perf_counter() - t0) * 1000.0
 
+    def _merge_redetections(
+        self,
+        active: list[TrackState],
+        redet: list[TrackState],
+        *,
+        max_per_obj: int = 1,
+        same_instance_ratio: float = 0.30,
+        max_jump_diam_ratio: float = 0.85,
+    ) -> list[TrackState]:
+        """Associate re-detections with active tracks one-to-one, per physical instance.
+
+        A healthy track keeps its own pose, a coasting track is restarted from its detection
+        under the same track ID, and detections of untracked instances start new tracks.
+        New tracks never raise the count per CAD model above ``max_per_obj`` (0 disables the cap).
+        """
+        merged: list[TrackState] = []
+        for oid in dict.fromkeys(tr.obj_id for tr in [*active, *redet]):
+            tracks = [tr for tr in active if tr.obj_id == oid]
+            cands = [c for c in redet if c.obj_id == oid]
+            diameter = self.meshes[oid].diameter
+
+            # First pair everything closer than two separate instances can be (the detector's
+            # 3D NMS radius), then let coasting tracks reach as far as one tracking jump.
+            for gate, coasting_only in (
+                (same_instance_ratio * diameter, False),
+                (max(60.0, max_jump_diam_ratio * diameter), True),
+            ):
+                free = [i for i, tr in enumerate(tracks) if tr.lost_frames > 0 or not coasting_only]
+                if not free or not cands:
+                    continue
+                dist = np.linalg.norm(
+                    np.stack([tracks[i].t for i in free])[:, None] - np.stack([c.t for c in cands])[None], axis=2
+                )
+                used = set()
+                for row, col in zip(*linear_sum_assignment(np.minimum(dist, gate))):
+                    if dist[row, col] >= gate:
+                        continue
+                    used.add(col)
+                    tr, cand = tracks[free[row]], cands[col]
+                    if tr.lost_frames > 0:
+                        tracks[free[row]] = self._restart_track(tr, cand)
+                    elif self.smoother is not None:
+                        self.smoother.reset(cand.track_id)
+                cands = [c for j, c in enumerate(cands) if j not in used]
+
+            # Healthy tracks come first, then new instances, then tracks that are still coasting.
+            healthy = [tr for tr in tracks if tr.lost_frames == 0]
+            coasting = sorted((tr for tr in tracks if tr.lost_frames > 0), key=lambda tr: tr.lost_frames)
+            ranked = healthy + sorted(cands, key=lambda c: -c.score) + coasting
+            n_keep = max(len(tracks), max_per_obj) if max_per_obj > 0 else len(ranked)
+            merged.extend(ranked[:n_keep])
+            for tr in ranked[n_keep:]:
+                if self.smoother is not None:
+                    self.smoother.reset(tr.track_id)
+                self._logit_baseline.pop(tr.track_id, None)
+        return merged
+
+    def _restart_track(self, tr: TrackState, cand: TrackState) -> TrackState:
+        """Continue ``tr`` from the pose of detection ``cand``, dropping its stale motion state."""
+        if self.smoother is not None:
+            self.smoother.reset(cand.track_id)
+            self.smoother.reset(tr.track_id)
+            self.smoother.update(tr.track_id, cand.R, cand.t)
+        return replace(cand, track_id=tr.track_id, label=tr.label or cand.label)
+
     def run_sequence(
         self,
         frames: list[tuple[int, np.ndarray]],
@@ -1144,10 +1256,7 @@ class VideoPoseTracker:
                     rgb, K, active, num_iters=track_iters, min_keep_logit=min_keep,
                     pad_scale=pad_scale, fast_motion=fast_motion, realtime=realtime,
                 )
-                active_objs = {tr.obj_id for tr in active if tr.lost_frames == 0}
-                for cand in redet:
-                    if cand.obj_id not in active_objs:
-                        active.append(cand)
+                active = self._merge_redetections(active, redet, max_per_obj=max_per_obj)
                 mode, ms = "redetect", ms_det + ms_trk
             else:
                 active, ms = self.track_frame(
@@ -1162,7 +1271,7 @@ class VideoPoseTracker:
                         max_per_obj=max_per_obj, dark_lift=dark_lift, labels=labels,
                     )
                     if recov:
-                        active = recov
+                        active = self._merge_redetections(active, recov, max_per_obj=max_per_obj)
                         ms += ms_r
                         mode = "redetect"
 

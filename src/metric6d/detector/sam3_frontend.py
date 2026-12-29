@@ -359,6 +359,7 @@ class DINOv3SpatialCADMatcher:
         cls_spatial_weight: float = 0.20,
         rot_spatial_weight: float = 0.55,
         rot_temp: float = 0.035,
+        dtype: torch.dtype | None = None,
     ):
         self.device = device
         self.num_templates = int(num_templates)
@@ -367,7 +368,12 @@ class DINOv3SpatialCADMatcher:
         self.rot_spatial_weight = float(rot_spatial_weight)
         self.rot_temp = float(rot_temp)
         self.templates = sample_so3_templates(self.num_templates)
-        self.dino = DINOv3Backbone(backbone).to(device).eval()
+        dino_model = DINOv3Backbone(backbone)
+        self.dino = (
+            dino_model.to(device=device, dtype=dtype).eval()
+            if (dtype is not None and device.type == "cuda")
+            else dino_model.to(device).eval()
+        )
         self.mean = torch.tensor([0.485, 0.456, 0.406], device=device).view(1, 3, 1, 1)
         self.std = torch.tensor([0.229, 0.224, 0.225], device=device).view(1, 3, 1, 1)
 
@@ -631,6 +637,7 @@ class SAM3DINOv3Frontend:
         exemplar_max_classes: int = 6,
         exemplar_min_score: float = 0.28,
         roi_zoom: bool = False,
+        dtype: torch.dtype | None = None,
     ):
         from transformers import Sam3Model, Sam3Processor
 
@@ -659,7 +666,10 @@ class SAM3DINOv3Frontend:
                 "Set METRIC6D_SAM3_DIR or pass --sam3-weights."
             )
         self.proc = Sam3Processor.from_pretrained(str(w_path), local_files_only=True)
-        self.sam3 = Sam3Model.from_pretrained(str(w_path), local_files_only=True).to(device).eval()
+        sam3_kwargs: dict = {"local_files_only": True}
+        if dtype is not None and device.type == "cuda":
+            sam3_kwargs["dtype"] = dtype
+        self.sam3 = Sam3Model.from_pretrained(str(w_path), **sam3_kwargs).to(device).eval()
         self.matcher = DINOv3SpatialCADMatcher(
             device,
             backbone=dino_backbone,
@@ -668,6 +678,7 @@ class SAM3DINOv3Frontend:
             cls_spatial_weight=cls_spatial_weight,
             rot_spatial_weight=rot_spatial_weight,
             rot_temp=rot_temp,
+            dtype=dtype,
         )
         self.templates = self.matcher.templates
         self._prop_cache: dict[str, tuple[list[dict], float]] = {}

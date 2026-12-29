@@ -49,6 +49,9 @@ venv/
 *.gltf
 *.stl
 
+# Bundled curated real-world demo assets (tracked in-repo for out-of-the-box live demo)
+!assets/curated/**
+
 # Logs and editor/OS files
 *.log
 *.tmp

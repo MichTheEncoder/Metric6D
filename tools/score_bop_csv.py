@@ -79,10 +79,9 @@ def ground_truth(root, split, camera, min_visib):
         img_w = width_cache[w_key]
         for i, pose in enumerate(view["gt"]):
             info = view["gt_info"][i] if view["gt_info"] else {}
-            if info.get("visib_fract", 1) < min_visib:
-                continue
             row = dict(scene_id=group["scene_id"], im_id=group["im_id"], obj_id=pose["obj_id"],
-                       R=pose["cam_R_m2c"], t=pose["cam_t_m2c"])
+                       R=pose["cam_R_m2c"], t=pose["cam_t_m2c"],
+                       ignore=info.get("visib_fract", 1) < min_visib)
             if img_w is not None and view.get("K") is not None:
                 row["K"] = view["K"]
                 row["image_width"] = img_w
@@ -90,7 +89,7 @@ def ground_truth(root, split, camera, min_visib):
             if box and min(box[2:]) > 0:
                 row["bbox"] = box
             targets.append(row)
-    if not targets:
+    if all(row["ignore"] for row in targets):
         raise ValueError("No eligible GT poses. Check split, camera and GT availability.")
     return targets, chosen
 
@@ -116,21 +115,23 @@ def main():
         cand = ds_dir / args.dataset
         root = cand if cand.is_dir() else (ds_dir / "bop_eval" / args.dataset)
     gt, camera = ground_truth(root, args.split, args.camera, args.min_visib)
-    pred = ([dict(row, score=1.0) for row in gt] if args.oracle_gt
+    eligible = [row for row in gt if not row["ignore"]]
+    pred = ([dict(row, score=1.0) for row in eligible] if args.oracle_gt
             else read_predictions(args.predictions, camera))
     result = dict(dataset=root.name, split=args.split, camera=camera, oracle_gt=args.oracle_gt,
-                  n_gt=len(gt), n_predictions=len(pred), min_visib=args.min_visib,
+                  n_gt=len(eligible), n_predictions=len(pred), min_visib=args.min_visib,
                   max_vertices=args.max_vertices)
     poses = [row for row in pred if "R" in row]
     boxes = [row for row in pred if "bbox" in row]
     targets = [row for row in gt if "bbox" in row]
+    n_gt_boxes = sum(not row["ignore"] for row in targets)
     if poses or not pred:
         result.update(evaluate_pose_ap(poses, gt, load_bop_models(root), args.max_vertices, workers=args.workers))
         if args.export_csv:
             write_bop_pose_csv(poses, args.export_csv)
-    if targets and (boxes or not pred):
-        result.update(ap_2d=detection_ap(boxes, targets), n_gt_boxes=len(targets))
-    if not poses and pred and not targets:
+    if n_gt_boxes and (boxes or not pred):
+        result.update(ap_2d=detection_ap(boxes, targets), n_gt_boxes=n_gt_boxes)
+    if not poses and pred and not n_gt_boxes:
         parser.error("No GT boxes to evaluate")
     report = json.dumps(result, indent=2, allow_nan=False)
     print(report)

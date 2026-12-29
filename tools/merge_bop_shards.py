@@ -124,7 +124,7 @@ def merge_shards(
         for i, pose in enumerate(view["gt"]):
             obj = int(pose["obj_id"])
             info = view["gt_info"][i] if view["gt_info"] else {}
-            if obj not in ids or info.get("visib_fract", 1) < min_visib:
+            if obj not in ids:
                 continue
             row = dict(
                 scene_id=sid,
@@ -134,6 +134,7 @@ def merge_shards(
                 t=np.reshape(pose["cam_t_m2c"], 3),
                 K=view["K"],
                 image_width=ref_w,
+                ignore=info.get("visib_fract", 1) < min_visib,
             )
             box = info.get("bbox_visib", info.get("bbox_obj"))
             if box and min(box[2:]) > 0:
@@ -150,6 +151,8 @@ def merge_shards(
     frames_meta.sort(key=lambda r: (int(r["scene_id"]), int(r["im_id"])))
     poses.sort(key=lambda r: (r["scene_id"], r["im_id"], -r["score"]))
     gt_boxes = [r for r in targets if "bbox" in r]
+    n_gt = sum(not r["ignore"] for r in targets)
+    n_gt_boxes = sum(not r["ignore"] for r in gt_boxes)
 
     report = dict(meta)
     report.pop("shard_index", None)
@@ -158,9 +161,9 @@ def merge_shards(
         n_frames=len(frames_meta),
         n_expected_frames=len(all_expected_frames),
         n_predictions=len(poses),
-        n_gt=len(targets),
+        n_gt=n_gt,
         n_detections=len(boxes),
-        n_gt_boxes=len(gt_boxes),
+        n_gt_boxes=n_gt_boxes,
         runtime_by_scene={str(k): dict(v) for k, v in sorted(runtime.items())},
         frames=frames_meta,
         ap_mm=None,
@@ -169,9 +172,9 @@ def merge_shards(
         ap_bop=None,
         ap_2d=None,
     )
-    if targets:
+    if n_gt:
         report.update(evaluate_pose_ap(poses, targets, models, max_vertices=max_vertices, workers=workers))
-    if gt_boxes and boxes:
+    if n_gt_boxes and boxes:
         report["ap_2d"] = detection_ap(boxes, gt_boxes)
 
     out_dir = Path(output_dir) if output_dir is not None else paths["output_dir"]

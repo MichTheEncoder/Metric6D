@@ -1,11 +1,21 @@
-"""Cinema-grade 6DoF pose visualization, 3D orbit reveal, and video tracking demo toolkit."""
+"""Cinema-grade 6DoF pose visualization, 3D orbit reveal, asset management, and live tracking toolkit."""
 
+from .assets import AssetLibrary, AssetRecord, RemoteAssetClient, render_thumbnail_cpu
 from .hud import (
     draw_cad_pip_card,
     draw_glass_pill,
     draw_stage_caption,
     draw_telemetry_hud,
     render_title_card,
+)
+from .live_engine import (
+    LiveConfig,
+    LiveTrackingEngine,
+    Sam3PointSegmenter,
+    compute_guide_pose,
+    cv_intrinsics_to_gl_projection,
+    cv_pose_to_gl_matrix,
+    project_vertices_bbox_xyxy,
 )
 from .renderer import (
     DEMO_PALETTE,
@@ -35,9 +45,15 @@ from .tracker import (
 )
 
 __all__ = [
+    "AssetLibrary",
+    "AssetRecord",
     "CompositeFrame",
     "DEMO_PALETTE",
+    "LiveConfig",
+    "LiveTrackingEngine",
+    "RemoteAssetClient",
     "SE3Smoother",
+    "Sam3PointSegmenter",
     "SceneObject",
     "TrackState",
     "VideoPoseTracker",
@@ -47,6 +63,9 @@ __all__ = [
     "compose_pose_overlay",
     "compose_split_wipe",
     "compose_studio_3d",
+    "compute_guide_pose",
+    "cv_intrinsics_to_gl_projection",
+    "cv_pose_to_gl_matrix",
     "decompose_swing_twist",
     "draw_cad_pip_card",
     "draw_glass_pill",
@@ -58,8 +77,10 @@ __all__ = [
     "load_demo_mesh",
     "load_refiner_checkpoint",
     "orbit_camera_transform",
+    "project_vertices_bbox_xyxy",
     "render_cad_turntable_card",
     "render_scene_composite",
+    "render_thumbnail_cpu",
     "render_title_card",
     "smoothstep",
 ]

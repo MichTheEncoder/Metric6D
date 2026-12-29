@@ -147,23 +147,38 @@ def _frame(row):
     return int(row["scene_id"]), int(row["im_id"]), str(row.get("cam_id", ""))
 
 
+def _ignored(rows):
+    return np.array([bool(row.get("ignore", False)) for row in rows], dtype=bool)
+
+
 def _per_object(predictions, ground_truth):
     objects, detections = defaultdict(lambda: defaultdict(list)), defaultdict(list)
     for row in ground_truth:
         objects[int(row["obj_id"])][_frame(row)].append(row)
     for row in predictions:
         detections[int(row["obj_id"])].append(row)
+    # Classes whose instances are all ignored have no recall and stay out of the class mean.
+    objects = {obj: frames for obj, frames in objects.items()
+               if not all(_ignored(rows).all() for rows in frames.values())}
     if not objects:
         raise ValueError("No ground truth to evaluate")
     for obj, frames in objects.items():
         yield obj, frames, sorted(detections[obj], key=lambda row: -float(row["score"]))
 
 
-def _average_precision(rows, count, thresholds, *, iou=False):
-    """Greedy 1:1 assignment in confidence order, independently per threshold."""
+def _average_precision(rows, frames, thresholds, *, iou=False):
+    """Greedy 1:1 assignment in confidence order, independently per threshold.
+
+    A detection assigned to an ignored GT is neither a true nor a false positive.
+    Poses take the closest free GT, ignored or not, as in the BOP toolkit. Boxes
+    take an ignored GT only if no regular one is left above the threshold, as in COCO.
+    """
     if not rows:
         return np.zeros(len(thresholds))
+    ignored = {frame: _ignored(gts) for frame, gts in frames.items()}
+    count = sum(int((~mask).sum()) for mask in ignored.values())
     hits = np.zeros((len(thresholds), len(rows)), dtype=bool)
+    skipped = np.zeros_like(hits)
     taken = {}
     for i, (frame, values) in enumerate(rows):
         if not len(values):
@@ -172,14 +187,19 @@ def _average_precision(rows, count, thresholds, *, iou=False):
             taken[frame] = np.zeros((len(thresholds), len(values)), dtype=bool)
         used = taken[frame]
         cost = np.where(used, np.inf, -values if iou else values)
+        ignore = ignored[frame]
+        if iou:
+            regular_ok = (cost <= -thresholds[:, None]) & ~ignore
+            cost = np.where(regular_ok.any(axis=1, keepdims=True) & ignore, np.inf, cost)
         best = cost.argmin(axis=1)
         errors = cost[np.arange(len(thresholds)), best]
         ok = errors <= -thresholds if iou else errors < thresholds
-        hits[:, i] = ok
+        hits[:, i] = ok & ~ignore[best]
+        skipped[:, i] = ok & ignore[best]
         used[ok, best[ok]] = True
 
     tp = hits.cumsum(axis=1)
-    precision = tp / np.arange(1, len(rows) + 1)
+    precision = tp / np.maximum((~skipped).cumsum(axis=1), 1)
     envelope = np.maximum.accumulate(precision[:, ::-1], axis=1)[:, ::-1]
     # Interpolate at 101 recall levels as in BOP/COCO. Unreached levels give 0.
     ranks = (np.arange(101) * count + 99) // 100
@@ -214,9 +234,8 @@ def _eval_object_ap(args):
                 for gt in gts
             ]
             mspd_rows.append((frame, np.asarray(proj_errors)))
-    count = sum(map(len, frames.values()))
-    ap_main = _average_precision(rows, count, thresholds)
-    ap_mspd = _average_precision(mspd_rows, count, MSPD_THRESHOLDS) if has_mspd else None
+    ap_main = _average_precision(rows, frames, thresholds)
+    ap_mspd = _average_precision(mspd_rows, frames, MSPD_THRESHOLDS) if has_mspd else None
     return ap_main, ap_mspd
 
 
@@ -224,8 +243,10 @@ def evaluate_pose_ap(predictions, ground_truth, models, max_vertices=2048, worke
     """Macro averages over GT classes, using all vertices if max_vertices=0.
 
     Each row contains scene_id, im_id, obj_id, R, t and optionally cam_id.
-    Predictions also require score. When GT rows include K and image_width,
-    also computes official BOP24 AP_MSPD and AP_BOP = 0.5 * (AP_MSSD + AP_MSPD).
+    Predictions also require score. GT rows with a true "ignore" value (BOP: less
+    than 10% visible) are not counted, and neither are detections matched to them.
+    When GT rows include K and image_width, also computes official BOP24 AP_MSPD and
+    AP_BOP = 0.5 * (AP_MSSD + AP_MSPD).
     Returned AP values are fractions.
     """
     has_mspd = bool(ground_truth) and all("K" in row and "image_width" in row for row in ground_truth)
@@ -267,7 +288,10 @@ def _iou(a, b):
 
 
 def detection_ap(predictions, ground_truth) -> float:
-    """COCO-style box AP for xywh boxes, at most 100 detections per image/class."""
+    """COCO-style box AP for xywh boxes, at most 100 detections per image/class.
+
+    Honors the same optional "ignore" value on GT rows as evaluate_pose_ap.
+    """
     results = []
     for _, frames, detections in _per_object(predictions, ground_truth):
         counts, rows = defaultdict(int), []
@@ -277,8 +301,7 @@ def detection_ap(predictions, ground_truth) -> float:
             if counts[frame] <= 100:
                 overlaps = [_iou(pred["bbox"], gt["bbox"]) for gt in frames.get(frame, [])]
                 rows.append((frame, np.asarray(overlaps)))
-        results.append(_average_precision(rows, sum(map(len, frames.values())), IOU_THRESHOLDS,
-                                          iou=True))
+        results.append(_average_precision(rows, frames, IOU_THRESHOLDS, iou=True))
     return float(np.mean(results))
 
 

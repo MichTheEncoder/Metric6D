@@ -27,6 +27,13 @@ dependencies = [
 dev = [
     "pytest",
 ]
+live = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "python-multipart",
+    "websockets>=12.0",
+    "httpx",
+]
 modelscope = [
     "modelscope",
 ]
@@ -37,6 +44,7 @@ huggingface = [
 [project.scripts]
 metric6d-eval = "metric6d.cli:eval_bop_main"
 metric6d-demo = "metric6d.cli:video_demo_main"
+metric6d-live = "metric6d.cli:live_demo_main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
