@@ -21,6 +21,7 @@ from metric6d.refiner import Metric6D, refine_object_multiview
 from metric6d.refiner.matching import _crop, _project_box
 from metric6d.refiner.model import RealImageFeatures
 from metric6d.renderer import BatchMeshRenderer, MeshAsset, compute_crop_intrinsics
+from .tracking import CompiledPairs, TrackSeed, TrackedPose, track_poses
 
 
 def _numpy(x):
@@ -149,6 +150,7 @@ class Metric6DPipeline:
         max_detections: int = 100,
         cross_object_nms_iou: float | None = 0.5,
         ransac_thresh_crop_px: float | None = None,
+        compile_tracking: bool = False,
     ):
         self.refiner, self.renderer = refiner.eval(), renderer
         self.meshes = meshes
@@ -158,8 +160,16 @@ class Metric6DPipeline:
         self.cross_object_nms_iou = cross_object_nms_iou
         self.ransac_thresh_crop_px = ransac_thresh_crop_px
         self.device = next(refiner.parameters()).device
+        self.compiled_pairs = (CompiledPairs(refiner.forward_paired_batch)
+                               if compile_tracking and self.device.type == "cuda" else None)
         self.last_timing = {}
         self.last_detections: list[dict[int, Detections]] = []
+
+    def track_poses(self, views_rgb, views_K, views_T_cw, seeds: list[TrackSeed], *,
+                    batch_chunk: int = 16, min_view_logit: float = 0.) -> list[TrackedPose | None]:
+        """Track a single prior per instance. Preserve seed order, including failed measurements."""
+        return track_poses(self, views_rgb, views_K, views_T_cw, seeds,
+                           batch_chunk=batch_chunk, min_view_logit=min_view_logit)
 
     def _clock(self):
         if self.device.type == "cuda":

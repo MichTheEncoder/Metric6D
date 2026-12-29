@@ -4,11 +4,52 @@ from __future__ import annotations
 
 import logging
 import os
+from hashlib import sha256
+from tempfile import TemporaryDirectory
 
 import torch
 from torch import Tensor
 
 from metric6d.renderer import BatchMeshRenderer, MeshAsset
+
+
+def cached_rgb_bank(matcher, renderer, meshes, directory, model_key):
+    """Cache DINO features per rendered asset, independent of scene order and object IDs."""
+    from safetensors import SafetensorError
+    from safetensors.torch import load_file, save_file
+
+    spec = ("rgb-v1", model_key, matcher.spatial_grid, next(matcher.dino.parameters()).dtype)
+    prefix = sha256(repr(spec).encode())
+    prefix.update(matcher.templates.tobytes())
+    keys = ("global_feats", "spatial_feats")
+    features = []
+    for oid, mesh in sorted(meshes.items()):
+        digest = prefix.copy()
+        digest.update(str(mesh.diameter).encode())
+        for tensor in (mesh.vertices, mesh.faces, mesh.vertex_normals, mesh.vertex_colors, mesh.uvs, mesh.texture):
+            if tensor is not None:
+                digest.update(str(tuple(tensor.shape)).encode())
+                digest.update(tensor.cpu().contiguous().numpy())
+        path = directory / (digest.hexdigest() + ".safetensors")
+        if path.is_file():
+            try:
+                cached = load_file(path, device=str(matcher.device))
+                if all(k in cached and cached[k].shape[:2] == (1, len(matcher.templates)) for k in keys):
+                    features.append(cached)
+                    continue
+            except (OSError, SafetensorError):
+                logging.warning("Rebuilding unreadable CAD features at %s", path)
+        bank = matcher.build_cad_bank(renderer, {oid: mesh})
+        features.append(bank)
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(dir=directory) as tmp:
+                staging = os.path.join(tmp, "features.safetensors")
+                save_file({k: bank[k].contiguous() for k in keys}, staging)
+                os.replace(staging, path)
+        except (OSError, SafetensorError) as error:
+            logging.warning("Could not cache CAD features at %s: %s", path, error)
+    return {"obj_ids": sorted(meshes), **{k: torch.cat([f[k] for f in features]) for k in keys}}
 
 
 @torch.no_grad()

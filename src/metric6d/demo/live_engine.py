@@ -41,7 +41,7 @@ from metric6d.detector.sam3_frontend import (
     is_dark_or_gray_image,
     resolve_sam3_weights,
 )
-from metric6d.objgen.object_generation import compute_ray_rotation_correction
+from metric6d.pipeline.recovery import project_vertices_bbox_xyxy, refine_local_pose
 from metric6d.pipeline import Metric6DPipeline
 from metric6d.refiner import refine_object_multiview
 from metric6d.renderer import BatchMeshRenderer, MeshAsset
@@ -93,30 +93,6 @@ def rotation_matrix_to_euler_deg(R: np.ndarray) -> list[float]:
     """Return [roll, pitch, yaw] in degrees (intrinsic XYZ)."""
     angles = Rotation.from_matrix(np.asarray(R, dtype=np.float64).reshape(3, 3)).as_euler("xyz", degrees=True)
     return [round(float(a), 1) for a in angles.tolist()]
-
-
-def project_vertices_bbox_xyxy(
-    verts_sample: np.ndarray,
-    R: np.ndarray,
-    t: np.ndarray,
-    K: np.ndarray,
-    width: int,
-    height: int,
-) -> list[float] | None:
-    """Fast 2D projected bounding box [x1, y1, x2, y2] in image pixels."""
-    pts = verts_sample @ np.asarray(R, dtype=np.float64).T + np.asarray(t, dtype=np.float64)[None, :]
-    pts = pts[pts[:, 2] > 10.0]
-    if not len(pts):
-        return None
-    uv = pts @ np.asarray(K, dtype=np.float64).T
-    xy = uv[:, :2] / uv[:, 2:3]
-    x1 = float(np.clip(xy[:, 0].min(), 0.0, float(width)))
-    y1 = float(np.clip(xy[:, 1].min(), 0.0, float(height)))
-    x2 = float(np.clip(xy[:, 0].max(), 0.0, float(width)))
-    y2 = float(np.clip(xy[:, 1].max(), 0.0, float(height)))
-    if x2 <= x1 or y2 <= y1:
-        return None
-    return [round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1)]
 
 
 def compute_guide_pose(
@@ -741,66 +717,6 @@ class LiveTrackingEngine:
             )
         return out
 
-    def _local_dino_rot_seeds(
-        self,
-        rgb: np.ndarray,
-        K: np.ndarray,
-        bbox_xyxy: list[float],
-        t_ref: np.ndarray,
-        *,
-        max_k: int = 3,
-    ) -> list[tuple[np.ndarray, np.ndarray]]:
-        """Fast (~10 ms) DINOv3 local-ROI rotation seeds around lost bbox for 90-180 deg flips."""
-        if self._asset_bank is None or self._dino_matcher is None:
-            return []
-        try:
-            # Avoid PCIe swap if DINOv3 was offloaded on ultra-low VRAM
-            dino_dev = next(self._dino_matcher.dino.parameters()).device
-            if dino_dev != self.device:
-                return []
-            h, w = rgb.shape[:2]
-            x1, y1, x2, y2 = [float(v) for v in bbox_xyxy]
-            bw, bh = max(8.0, x2 - x1), max(8.0, y2 - y1)
-            cx, cy = 0.5 * (x1 + x2), 0.5 * (y1 + y2)
-            side = max(bw, bh) * 1.25
-            ix1, iy1 = int(round(cx - 0.5 * side)), int(round(cy - 0.5 * side))
-            ix2, iy2 = int(round(cx + 0.5 * side)), int(round(cy + 0.5 * side))
-            px1, py1 = max(0, ix1), max(0, iy1)
-            px2, py2 = min(w, ix2), min(h, iy2)
-            if px2 - px1 < 16 or py2 - py1 < 16:
-                return []
-            patch = rgb[py1:py2, px1:px2]
-            # Pad to square if clipped by frame border
-            pl, pt = px1 - ix1, py1 - iy1
-            pr, pb = ix2 - px2, iy2 - py2
-            if pl > 0 or pt > 0 or pr > 0 or pb > 0:
-                patch = cv2.copyMakeBorder(patch, pt, pb, pl, pr, cv2.BORDER_CONSTANT, value=(0, 0, 0))
-            crop_224 = cv2.resize(patch, (224, 224), interpolation=cv2.INTER_LINEAR)
-            crop_t = torch.from_numpy(crop_224).permute(2, 0, 1).float().div_(255.0).unsqueeze(0)
-            mask_t = torch.ones((1, 1, 224, 224), dtype=torch.float32)
-            q_g, q_s = self._dino_matcher.encode_batch(crop_t, mask_t)
-            g_bank = self._asset_bank["global_feats"][0]  # (T, Dg)
-            s_bank = self._asset_bank["spatial_feats"][0]  # (T, Ds)
-            g_sim = (q_g[0] @ g_bank.T).float()
-            s_sim = (q_s[0].to(s_bank.dtype) @ s_bank.T).float()
-            sim = 0.65 * g_sim + 0.35 * s_sim
-            order = torch.argsort(sim, descending=True).cpu().numpy()
-            R_ray = compute_ray_rotation_correction(cx, cy, K)
-            templates = self._dino_matcher.templates
-            chosen: list[np.ndarray] = []
-            for idx in order[:40]:
-                R_cand = R_ray @ templates[int(idx)]
-                if all(
-                    float(np.degrees(np.arccos(np.clip((np.trace(R_cand.T @ prev) - 1.0) * 0.5, -1.0, 1.0)))) >= 45.0
-                    for prev in chosen
-                ):
-                    chosen.append(R_cand)
-                    if len(chosen) >= max_k:
-                        break
-            return [(R_c, t_ref.copy()) for R_c in chosen]
-        except Exception:
-            return []
-
     def _run_local_relock(self, rgb: np.ndarray, K: np.ndarray) -> tuple[list[TrackState], str]:
         """Zero-SAM3 fast local re-acquisition around the last healthy 6DoF pose (~70-200 ms)."""
         assert self._refiner is not None and self._renderer is not None and self._mesh_asset is not None and self.asset_record is not None
@@ -808,37 +724,10 @@ class LiveTrackingEngine:
             return [], "原位找回无历史位姿"
         t0 = perf_counter()
         R_last, t_last, bbox_last = self._last_good_pose
-        deltas = [
-            (0, 0, 0),
-            (0, 40, 0), (0, -40, 0),
-            (35, 0, 0), (-35, 0, 0),
-        ]
-        seeds: list[tuple[np.ndarray, np.ndarray]] = [
-            (Rotation.from_euler("xyz", e, degrees=True).as_matrix() @ R_last, t_last.copy())
-            for e in deltas
-        ]
-        if bbox_last is not None:
-            seeds.extend(self._local_dino_rot_seeds(rgb, K, bbox_last, t_last, max_k=2))
-
-        res = refine_object_multiview(
-            self._refiner,
-            self._renderer,
-            self._mesh_asset,
-            [rgb],
-            [K],
-            [np.eye(4, dtype=np.float64)],
-            seeds,
-            num_iters=2,
-            prune_ratio=0.5,
-            crop_size=self._crop_size,
-            pad_scale=1.90,
-            ransac_thresh_crop_px=4.0,
-            screen_to_k=2,
-            screen_min_logit=-3.8,
-            iter0_early_stop_logit=-3.2,
-            post_pnp_rescore=True,
-            batch_views=True,
-            dedup_pnp=True,
+        assert self._pipeline is not None
+        res = refine_local_pose(
+            self._pipeline, 1, [rgb], [K], [np.eye(4)], R_last, t_last, 0,
+            bbox_last, self._dino_matcher, self._asset_bank,
         )
         dt_ms = (perf_counter() - t0) * 1000.0
         logit = float(res.best_score) if np.isfinite(res.best_score) else -10.0

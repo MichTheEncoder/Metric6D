@@ -292,11 +292,22 @@ def test_forward_paired_batch_parity_and_realtime_batched_tracker(tmp_path: Path
     ]
     calls.clear()
     updated, elapsed_ms = tracker.track_frame(rgb, K, tracks, realtime=True)
-    hook.remove()
     assert elapsed_ms >= 0.0
     assert len(updated) == 3
     # First backbone call must be the single fused batch of 2 * N = 6 crops across all 3 tracks!
     assert calls[0] == 6
+
+    # The same batch also covers all cameras. Force rejection to exercise one bounded retry.
+    from metric6d.pipeline import TrackSeed
+
+    seeds = [TrackSeed(tr.obj_id, tr.R, tr.t) for tr in reversed(tracks)]
+    for chunk, expected in [(16, [12]), (4, [8, 4])]:
+        calls.clear()
+        results = tracker.pipeline.track_poses([rgb, rgb], [K, K], [np.eye(4), np.eye(4)], seeds,
+                                               batch_chunk=chunk, min_view_logit=np.inf)
+        assert results == [None] * 3
+        assert calls == expected * 2
+    hook.remove()
 
 
 def _redetect(active, redet, *, max_per_obj):

@@ -11,7 +11,6 @@ from typing import Iterator
 import cv2
 import numpy as np
 import torch
-from scipy.optimize import linear_sum_assignment
 from scipy.spatial.transform import Rotation, Slerp
 from scipy.special import expit
 
@@ -22,11 +21,12 @@ from metric6d.detector import (
     nms_3d_cross_object,
 )
 from metric6d.pipeline import Metric6DPipeline
+from metric6d.pipeline.recovery import match_centers
+from metric6d.pipeline.tracking import paired_matches
 from metric6d.refiner import Metric6D, load_metric6d, refine_object_multiview
-from metric6d.refiner.matching import _crop, _get_pnp_executor, _image, _project_box, reciprocal_edge_match
-from metric6d.refiner.model import _render_geom_kwargs
+from metric6d.refiner.matching import _get_pnp_executor, _image
 from metric6d.refiner.mv_pnp import solve_pnp_single
-from metric6d.renderer import BatchMeshRenderer, MeshAsset, compute_crop_intrinsics
+from metric6d.renderer import BatchMeshRenderer, MeshAsset
 
 
 def load_refiner_checkpoint(path: str | Path, device: str | torch.device = "cuda") -> tuple[Metric6D, dict]:
@@ -641,126 +641,20 @@ class VideoPoseTracker:
         n = len(tracks)
         img_gpu = _image(rgb, self.device)
         K_np = np.asarray(K, dtype=np.float64).reshape(3, 3)
-        K_gpu = torch.as_tensor(K_np, device=self.device, dtype=torch.float32)
+        R_preds, t_preds, pairs = [], [], []
+        for tr in tracks:
+            R, t = tr.predict_next_pose(vel_damp=0.85 if fast_motion else 0.55)
+            if t[2] <= 30.0:
+                R, t = tr.R, tr.t
+            R_preds.append(R)
+            t_preds.append(t)
+            pairs.append((tr.obj_id, 0, R, t))
 
-        vel_damp = 0.85 if fast_motion else 0.55
-        R_preds: list[np.ndarray] = []
-        t_preds: list[np.ndarray] = []
-        R_tensors: list[torch.Tensor] = []
-        t_tensors: list[torch.Tensor] = []
-        raw_crops: list[torch.Tensor] = []
-        K_crops: list[torch.Tensor] = []
-        crop_boxes: list[torch.Tensor] = []
-        by_obj: dict[int, list[int]] = {}
-
-        for i, tr in enumerate(tracks):
-            R_p, t_p = tr.predict_next_pose(vel_damp=vel_damp)
-            if t_p[2] <= 30.0:
-                R_p, t_p = tr.R.copy(), tr.t.copy()
-            R_preds.append(R_p)
-            t_preds.append(t_p)
-            mesh = self.meshes[tr.obj_id]
-            R_t = torch.as_tensor(R_p, device=self.device, dtype=mesh.vertices.dtype).reshape(3, 3)
-            t_t = torch.as_tensor(t_p, device=self.device, dtype=mesh.vertices.dtype).reshape(3)
-            R_tensors.append(R_t)
-            t_tensors.append(t_t)
-            box = _project_box(mesh.vertices, R_t[None], t_t[None], K_gpu, img_gpu)
-            K_c, crop = compute_crop_intrinsics(K_gpu, box, self.crop_size, pad_scale)
-            K_crops.append(K_c)
-            crop_boxes.append(crop)
-            raw_crops.append(_crop(img_gpu, crop, self.crop_size))
-            by_obj.setdefault(tr.obj_id, []).append(i)
-
-        real_crops = torch.cat(raw_crops, dim=0)
-        K_crops_t = torch.stack(K_crops, dim=0)
-        crops_t = torch.stack(crop_boxes, dim=0)
-
-        # Group nvdiffrast rendering by mesh asset so identical instances share one render call.
-        if len(by_obj) == 1:
-            oid = next(iter(by_obj))
-            buffers = self.renderer.render_batch(
-                self.meshes[oid],
-                torch.stack(R_tensors, dim=0),
-                torch.stack(t_tensors, dim=0),
-                K_crops_t,
-                self.crop_size,
-            )
-        else:
-            need_norm = bool(getattr(self.refiner, "use_render_geom", False))
-            buf_keys = ("rgb", "mask", "edge_mask", "xyz_obj") + (("normal_cam",) if need_norm else ())
-            per_track_parts: dict[str, list[torch.Tensor | None]] = {k: [None] * n for k in buf_keys}
-            for oid, idxs in by_obj.items():
-                idx_t = torch.tensor(idxs, device=self.device, dtype=torch.long)
-                buf_g = self.renderer.render_batch(
-                    self.meshes[oid],
-                    torch.stack([R_tensors[j] for j in idxs], dim=0),
-                    torch.stack([t_tensors[j] for j in idxs], dim=0),
-                    K_crops_t[idx_t],
-                    self.crop_size,
-                )
-                for local_k, tr_idx in enumerate(idxs):
-                    for k in buf_keys:
-                        per_track_parts[k][tr_idx] = buf_g[k][local_k : local_k + 1]
-            buffers = {k: torch.cat(per_track_parts[k], dim=0) for k in buf_keys}
-
-        # Single fused backbone + fusion + decoder pass across all active objects.
-        rg_kwargs = _render_geom_kwargs(self.refiner, buffers)
-        with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda"):
-            if n <= batch_chunk:
-                out = self.refiner.forward_paired_batch(real_crops, buffers["rgb"], **rg_kwargs)
-            else:
-                parts = []
-                for s in range(0, n, batch_chunk):
-                    e = min(s + batch_chunk, n)
-                    sub_rg = {k: v[s:e] for k, v in rg_kwargs.items()}
-                    parts.append(self.refiner.forward_paired_batch(real_crops[s:e], buffers["rgb"][s:e], **sub_rg))
-                out = {k: torch.cat([p[k] for p in parts], dim=0) for k in parts[0]}
-
-        feat_real_all = out["feat_real"].float()
-        feat_rend_all = out["feat_render"].float()
-        seg_all = out["seg_logits"].float().sigmoid()
-        vis_all = buffers["mask"].flatten(1).any(1)
-        pre_scores = out["score_logit"].float().masked_fill(~vis_all, float("nan"))
-
-        # Dense reciprocal edge matching on GPU + single coalesced GPU -> CPU transfer.
-        scale_uv_all = (crops_t[:, 2:] - crops_t[:, :2]) / float(self.crop_size)
-        gpu_uv_list: list[torch.Tensor] = []
-        gpu_xyz_list: list[torch.Tensor] = []
-        counts: list[int] = []
-        for i in range(n):
-            uv, xyz, _ = reciprocal_edge_match(
-                feat_real_all[i],
-                feat_rend_all[i],
-                buffers["edge_mask"][i],
-                buffers["xyz_obj"][i],
-                seg_all[i],
-                sim_thresh=0.5,
-            )
-            cnt = len(uv)
-            counts.append(cnt)
-            if cnt:
-                gpu_uv_list.append(crops_t[i, :2] + uv * scale_uv_all[i])
-                gpu_xyz_list.append(xyz)
-
-        empty_uv = np.empty((0, 2), dtype=np.float32)
-        empty_xyz = np.empty((0, 3), dtype=np.float32)
-        matches_np: list[tuple[np.ndarray, np.ndarray]] = [(empty_uv, empty_xyz)] * n
-        if gpu_uv_list:
-            all_uv_np = torch.cat(gpu_uv_list, dim=0).cpu().numpy()
-            all_xyz_np = torch.cat(gpu_xyz_list, dim=0).cpu().numpy()
-            off = 0
-            for i, cnt in enumerate(counts):
-                if cnt:
-                    matches_np[i] = (all_uv_np[off : off + cnt], all_xyz_np[off : off + cnt])
-                    off += cnt
-
-        pre_scores_np = pre_scores.cpu().numpy()
-        crops_np = crops_t.cpu().numpy()
+        matches = paired_matches(self.pipeline, [img_gpu], [K_np], pairs, pad_scale, batch_chunk)
 
         # Parallel LM-first PoseLib PnP (~0.2 ms/track on healthy frames, auto-fallback to RANSAC).
         def _solve_track(idx: int):
-            uv_i, xyz_i = matches_np[idx]
-            crop_scale = float(crops_np[idx, 2] - crops_np[idx, 0]) / float(self.crop_size)
+            uv_i, xyz_i, crop_scale, _ = matches[idx]
             eff_thresh = float(np.clip(self.ransac_thresh_crop_px * crop_scale, 1.0, 8.0))
             return solve_pnp_single(
                 uv_i,
@@ -783,7 +677,7 @@ class VideoPoseTracker:
         for i, tr in enumerate(tracks):
             mesh = self.meshes[tr.obj_id]
             sol = solutions[i]
-            pre_logit = float(pre_scores_np[i]) if np.isfinite(pre_scores_np[i]) else -10.0
+            pre_logit = matches[i].logit if np.isfinite(matches[i].logit) else -10.0
             jump_limit = max(60.0, mesh.diameter * max_jump_diam_ratio)
 
             R_new = _orthonormalize(sol.R) if sol.success else R_preds[i]
@@ -1146,13 +1040,8 @@ class VideoPoseTracker:
                 free = [i for i, tr in enumerate(tracks) if tr.lost_frames > 0 or not coasting_only]
                 if not free or not cands:
                     continue
-                dist = np.linalg.norm(
-                    np.stack([tracks[i].t for i in free])[:, None] - np.stack([c.t for c in cands])[None], axis=2
-                )
                 used = set()
-                for row, col in zip(*linear_sum_assignment(np.minimum(dist, gate))):
-                    if dist[row, col] >= gate:
-                        continue
+                for row, col in match_centers([tracks[i].t for i in free], [c.t for c in cands], gate):
                     used.add(col)
                     tr, cand = tracks[free[row]], cands[col]
                     if tr.lost_frames > 0:
