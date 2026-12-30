@@ -21,7 +21,7 @@ from metric6d.refiner import Metric6D, refine_object_multiview
 from metric6d.refiner.matching import _crop, _project_box
 from metric6d.refiner.model import RealImageFeatures
 from metric6d.renderer import BatchMeshRenderer, MeshAsset, compute_crop_intrinsics
-from .tracking import CompiledPairs, TrackSeed, TrackedPose, track_poses
+from .tracking import TrackSeed, TrackedPose, track_poses
 
 
 def _numpy(x):
@@ -150,7 +150,7 @@ class Metric6DPipeline:
         max_detections: int = 100,
         cross_object_nms_iou: float | None = 0.5,
         ransac_thresh_crop_px: float | None = None,
-        compile_tracking: bool = False,
+        paired_forward=None,
         min_pnp_views: int = 1,
     ):
         self.refiner, self.renderer = refiner.eval(), renderer
@@ -162,8 +162,7 @@ class Metric6DPipeline:
         self.ransac_thresh_crop_px = ransac_thresh_crop_px
         self.min_pnp_views = min_pnp_views
         self.device = next(refiner.parameters()).device
-        self.compiled_pairs = (CompiledPairs(refiner.forward_paired_batch)
-                               if compile_tracking and self.device.type == "cuda" else None)
+        self.paired_forward = paired_forward or refiner.forward_paired_batch
         self.last_timing = {}
         self.last_detections: list[dict[int, Detections]] = []
 

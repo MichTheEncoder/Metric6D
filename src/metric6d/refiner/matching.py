@@ -166,6 +166,12 @@ def _project_box(vertices, R, t, K, image):
     return K.new_tensor([0, 0, w, h])
 
 
+def _refinement_padding(box, size):
+    """Keep context for small projections and preserve edge detail for large ones."""
+    span = (box[..., 2:] - box[..., :2]).amax(dim=-1)
+    return torch.where(span < size / 2, 1.6, 1.15)
+
+
 def _crop(image, box, size):
     """Use exactly the affine in compute_crop_intrinsics, including at borders."""
     h, w = image.shape[-2:]
@@ -357,7 +363,10 @@ def refine_object_multiview(
                         R_v = T[:3, :3] @ rotations[:count]
                         t_v = translations[:count] @ T[:3, :3].T + T[:3, 3]
                         box = _project_box(vertices, R_v, t_v, K, image)
-                    K_crop, crop = compute_crop_intrinsics(K, box, crop_size, pad_scale if not iteration else 1.3)
+                    padding = pad_scale if not iteration else 1.3
+                    if iteration and iteration == num_iters - 1 and min_pnp_views > 1:
+                        padding = _refinement_padding(box, crop_size)
+                    K_crop, crop = compute_crop_intrinsics(K, box, crop_size, padding)
                 K_crops.append(K_crop)
                 crop_tensors.append(crop)
                 crops.append(crop.cpu().tolist())

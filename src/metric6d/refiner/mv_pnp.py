@@ -263,9 +263,12 @@ def solve_mv_pnp(
     def errors(pose: Pose) -> NDArray:
         return np.linalg.norm(_residuals(pose, xyz, uv, P), axis=1)
 
-    def quality(err: NDArray) -> tuple[int, float]:
+    def consensus(mask):
+        return supported(mask), int(mask.sum())
+
+    def quality(err: NDArray) -> tuple[bool, int, float]:
         inside = err <= ransac_thresh_px
-        return int(inside.sum()), -float(err[inside].sum())
+        return (*consensus(inside), -float(err[inside].sum()))
 
     cameras, extrinsics = _poselib_cameras(views) if poselib is not None else ([], [])
     if prefer_init_lm and init_R is not None:
@@ -274,6 +277,23 @@ def solve_mv_pnp(
         # back to full RANSAC when the prior is far off or outlier-dominated.
         err0 = errors(initial)
         wide_mask = err0 <= max(ransac_thresh_px * 4.5, 24.0)
+        # A dense but offset camera can pull a good prior away from the other
+        # views even with Huber loss. Restrict only the local solve, and only
+        # when enough cameras independently agree with the prediction.
+        trusted = None
+        if min_views > 1 and len(views) > min_views:
+            parts = np.split(err0 <= ransac_thresh_px, splits)
+            agree = [p.sum() >= max(min_inliers, len(p) / 2) for p in parts]
+            if min_views <= sum(agree) < len(views):
+                trusted = np.repeat(agree, [len(p) for p in parts])
+                wide_mask &= trusted
+
+        def local_errors(pose):
+            err = errors(pose)
+            if trusted is not None:
+                err[~trusted] = ransac_thresh_px + 1.
+            return err
+
         seed_mask = wide_mask if int(wide_mask.sum()) >= min_inliers else np.ones(len(uv), dtype=bool)
         lm_pose = (
             _poselib_refine(initial, views, seed_mask, ransac_thresh_px / 2, cameras, extrinsics)
@@ -289,7 +309,7 @@ def solve_mv_pnp(
             and np.isclose(np.linalg.det(lm_pose[0]), 1.0)
         ):
             best = lm_pose
-            err = errors(best)
+            err = local_errors(best)
             for _ in range(2):
                 mask = err <= ransac_thresh_px
                 if mask.sum() < min_inliers or np.linalg.matrix_rank(xyz[mask] - xyz[mask].mean(0)) < 2:
@@ -301,8 +321,8 @@ def solve_mv_pnp(
                 )
                 if refined is None:
                     refined = _refine(best, xyz[mask], uv[mask], P[mask], ransac_thresh_px / 2)
-                updated = errors(refined)
-                if not np.isfinite(updated).all() or (updated <= ransac_thresh_px).sum() < mask.sum():
+                updated = local_errors(refined)
+                if not np.isfinite(updated).all() or consensus(updated <= ransac_thresh_px) < consensus(mask):
                     break
                 best, err = refined, updated
                 if np.array_equal(mask, err <= ransac_thresh_px):
@@ -331,13 +351,14 @@ def solve_mv_pnp(
         ]
 
     candidates = _valid_candidates(seeds)
-    best_inliers = max((quality(errors(s))[0] for s in candidates), default=0)
+    qualified, best_inliers = max((consensus(errors(s) <= ransac_thresh_px) for s in candidates),
+                                  default=(False, 0))
     # Skip expensive per-view OpenCV RANSAC when PoseLib already found a clear inlier set;
     # on fallback with PoseLib installed, only try top-2 views (200 iters) to avoid wasting
     # thousands of OpenCV RANSAC iterations on pure-outlier background ghosts.
     if poselib is None:
         candidates.extend(_valid_candidates(_opencv_seed(v, ransac_thresh_px, 500) for v in views))
-    elif best_inliers < max(min_inliers, 12):
+    elif not qualified or best_inliers < max(min_inliers, 12):
         top_views = sorted(views, key=lambda v: -len(v.uv))[:2]
         candidates.extend(_valid_candidates(_opencv_seed(v, ransac_thresh_px, 200) for v in top_views))
     if not candidates and len(views) > 1 and len(xyz) >= 6:
@@ -359,7 +380,7 @@ def solve_mv_pnp(
         if refined is None:
             refined = _refine(best, xyz[mask], uv[mask], P[mask], ransac_thresh_px / 2)
         updated = errors(refined)
-        if not np.isfinite(updated).all() or (updated <= ransac_thresh_px).sum() < mask.sum():
+        if not np.isfinite(updated).all() or consensus(updated <= ransac_thresh_px) < consensus(mask):
             break
         best, err = refined, updated
         if np.array_equal(mask, err <= ransac_thresh_px):

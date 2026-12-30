@@ -88,6 +88,46 @@ def test_invalid_matches_keep_initial_pose():
     assert not solve_mv_pnp([], [], [], []).success
 
 
+def test_fast_prior_uses_consistent_cameras_and_recovers_after_motion():
+    K = np.diag([950., 950., 1.])
+    xyz = np.random.default_rng(1).uniform(-50., 50., (80, 3))
+    Ts = np.tile(np.eye(4), (3, 1, 1))
+    Ts[:, 0, 3] = [-120., 0., 120.]
+    t = np.array([0., 0., 700.])
+    uvz = (xyz + t + Ts[:, None, :3, 3]) @ K.T
+    uv = uvz[..., :2] / uvz[..., 2:]
+    uv[0, :, 1] += 7.
+    result = solve_mv_pnp(uv, [xyz] * 3, [K] * 3, Ts, np.eye(3), t + [.2, .2, 0.],
+                          min_views=2, prefer_init_lm=True)
+    assert result.success
+    np.testing.assert_array_equal(result.inlier_mask.reshape(3, -1).sum(1), [0, 80, 80])
+    np.testing.assert_allclose(result.t, t, atol=1e-4)
+    # A stale prior cannot pin the result or suppress newly visible cameras.
+    uv[0, :, 1] -= 7.
+    result = solve_mv_pnp(uv, [xyz] * 3, [K] * 3, Ts, np.eye(3), t + [12., 0., 0.],
+                          min_views=2, prefer_init_lm=True)
+    assert result.success and result.num_inliers == 240
+    np.testing.assert_allclose(result.t, t, atol=1e-4)
+
+
+def test_multiview_consensus_outranks_denser_single_camera(monkeypatch):
+    rng = np.random.default_rng(2)
+    K = np.diag([950., 950., 1.])
+    Ts = np.tile(np.eye(4), (3, 1, 1))
+    Ts[:, 0, 3] = [-120., 0., 120.]
+    t = np.array([0., 0., 700.])
+    wrong = t + [50., 0., 0.]
+    points = [rng.uniform(-50., 50., (n, 3)) for n in (90, 20, 20)]
+    uv = []
+    for i, xyz in enumerate(points):
+        proj = (xyz + (wrong if i == 0 else t) + Ts[i, :3, 3]) @ K.T
+        uv.append(proj[:, :2] / proj[:, 2:])
+    monkeypatch.setattr(mv_pnp, "_poselib_seed", lambda *_: (np.eye(3), wrong))
+    result = solve_mv_pnp(uv, points, [K] * 3, Ts, np.eye(3), t, min_views=2)
+    assert result.success and result.num_inliers == 40
+    np.testing.assert_allclose(result.t, t, atol=1e-4)
+
+
 def test_nonidentity_single_rig_camera_and_empty_view():
     T = np.eye(4)
     T[:3, :3] = Rotation.from_euler("z", 20, degrees=True).as_matrix()

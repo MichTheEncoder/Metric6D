@@ -25,16 +25,18 @@ def _hw(size: Size) -> tuple[int, int]:
 
 
 def compute_crop_intrinsics(
-    K: Tensor | np.ndarray, bbox_xyxy: Tensor | np.ndarray, out_size: Size, pad_scale: float = 1.4
+    K: Tensor | np.ndarray, bbox_xyxy: Tensor | np.ndarray, out_size: Size, pad_scale: float | Tensor = 1.4
 ) -> tuple[Tensor, Tensor] | tuple[np.ndarray, np.ndarray]:
-    """Center a padded square crop, then resize to (height, width). Supports batches."""
+    """Center a square crop with scalar or per-box padding, then resize to (height, width)."""
     h, w = _hw(out_size)
     matrix = torch.as_tensor(K)
     if not matrix.is_floating_point():
         matrix = matrix.float()
     box = torch.as_tensor(bbox_xyxy, dtype=matrix.dtype, device=matrix.device)
     span = box[..., 2:] - box[..., :2]
-    if pad_scale <= 0 or (span <= 0).any():
+    if isinstance(pad_scale, Tensor):
+        pad_scale = pad_scale.to(matrix).broadcast_to(box.shape[:-1]).unsqueeze(-1)
+    if ((span <= 0) | (pad_scale <= 0)).any():
         raise ValueError("Expected positive box dimensions and padding")
     side = pad_scale * span.amax(dim=-1, keepdim=True)
     start = box[..., :2] + (span - side) / 2

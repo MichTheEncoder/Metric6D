@@ -27,6 +27,7 @@ from metric6d.refiner.rgbd import (
 )
 from metric6d.renderer import BatchMeshRenderer
 from metric6d.utils import get_paths
+from metric6d.utils.warmup import warmup_forward
 
 INDUSTRIAL_PROMPTS = ("object", "metal part", "industrial part", "mechanical component")
 INDUSTRIAL_FAST_PROMPTS = ("metal part", "mechanical component")
@@ -360,6 +361,7 @@ class DINOv3SpatialCADMatcher:
         rot_spatial_weight: float = 0.55,
         rot_temp: float = 0.035,
         dtype: torch.dtype | None = None,
+        compile_model: bool = False,
     ):
         self.device = device
         self.num_templates = int(num_templates)
@@ -376,6 +378,10 @@ class DINOv3SpatialCADMatcher:
         )
         self.mean = torch.tensor([0.485, 0.456, 0.406], device=device).view(1, 3, 1, 1)
         self.std = torch.tensor([0.229, 0.224, 0.225], device=device).view(1, 3, 1, 1)
+        with torch.inference_mode(), torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
+            crops = torch.zeros((4, 3, 224, 224), device=device)
+            self._encode, _ = warmup_forward(self.dino.forward, crops, return_multi_scale=False,
+                                             compile_model=compile_model, max_batch=64)
 
     @torch.inference_mode()
     def encode_batch(
@@ -393,7 +399,7 @@ class DINOv3SpatialCADMatcher:
                 fg = fg_mask_b1hw[i:i + batch_size].to(self.device, dtype=torch.float32)
             x = (chunk - self.mean) / self.std
             with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda"):
-                feats = self.dino(x, return_multi_scale=False)
+                feats = self._encode(x, return_multi_scale=False)
             g, s = encode_spatial_and_global(
                 feats["cls_token"], feats["patch_tokens"], feats["grid_size"], fg, self.spatial_grid
             )
@@ -638,6 +644,7 @@ class SAM3DINOv3Frontend:
         exemplar_min_score: float = 0.28,
         roi_zoom: bool = False,
         dtype: torch.dtype | None = None,
+        compile_models: bool = False,
     ):
         from transformers import Sam3Model, Sam3Processor
 
@@ -679,17 +686,19 @@ class SAM3DINOv3Frontend:
             rot_spatial_weight=rot_spatial_weight,
             rot_temp=rot_temp,
             dtype=dtype,
+            compile_model=compile_models,
         )
         self.templates = self.matcher.templates
         self._prop_cache: dict[str, tuple[list[dict], float]] = {}
         self._det_cache: dict[tuple[str, bool, bool], tuple[dict[int, dict], float]] = {}
 
-        # Warmup
         dummy = Image.new("RGB", (640, 480), (100, 100, 100))
         with torch.inference_mode(), torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
-            vis = self.sam3.get_vision_features(self.proc(images=dummy, return_tensors="pt")["pixel_values"].to(device))
+            pixels = self.proc(images=dummy, return_tensors="pt")["pixel_values"].to(device)
+            self._vision, vis = warmup_forward(self.sam3.get_vision_features, pixels, compile_model=compile_models)
             ti = self.proc(text=["object"], return_tensors="pt").to(device)
-            self.sam3(vision_embeds=vis, input_ids=ti["input_ids"], attention_mask=ti["attention_mask"])
+            self._text, _ = warmup_forward(self.sam3.forward, vision_embeds=vis, input_ids=ti["input_ids"],
+                                           attention_mask=ti["attention_mask"], compile_model=compile_models)
         if device.type == "cuda":
             torch.cuda.synchronize(device)
 
@@ -719,7 +728,7 @@ class SAM3DINOv3Frontend:
         for prompt in prompts:
             ti = self.proc(text=[prompt], return_tensors="pt").to(self.device)
             with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda"):
-                out = self.sam3(vision_embeds=vis, input_ids=ti["input_ids"], attention_mask=ti["attention_mask"])
+                out = self._text(vision_embeds=vis, input_ids=ti["input_ids"], attention_mask=ti["attention_mask"])
             res = self.proc.post_process_instance_segmentation(
                 out, threshold=thresh, mask_threshold=0.5, target_sizes=[(mh, mw)]
             )[0]
@@ -821,7 +830,7 @@ class SAM3DINOv3Frontend:
         tmh, tmw = my2 - my1, mx2 - mx1
         sub_pil = Image.fromarray(sub)
         with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda"):
-            vis_r = self.sam3.get_vision_features(
+            vis_r = self._vision(
                 self.proc(images=sub_pil, return_tensors="pt")["pixel_values"].to(self.device)
             )
 
@@ -1042,7 +1051,7 @@ class SAM3DINOv3Frontend:
             torch.cuda.synchronize(self.device)
         t0 = time.perf_counter()
         with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda"):
-            vis = self.sam3.get_vision_features(self.proc(images=pil, return_tensors="pt")["pixel_values"].to(self.device))
+            vis = self._vision(self.proc(images=pil, return_tensors="pt")["pixel_values"].to(self.device))
         raw_props, _ = self._run_text_prompts(vis, prompts, h, w, mh, mw)
         props = deduplicate_proposals(
             raw_props, iou_thresh=self.prop_nms_iou, max_props=self.max_props, nms_mode=self.prop_nms_mode
@@ -1161,7 +1170,7 @@ class SAM3DINOv3Frontend:
             torch.cuda.synchronize(self.device)
         t0 = time.perf_counter()
         with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda"):
-            vis = self.sam3.get_vision_features(self.proc(images=pil, return_tensors="pt")["pixel_values"].to(self.device))
+            vis = self._vision(self.proc(images=pil, return_tensors="pt")["pixel_values"].to(self.device))
         raw_p1, bg_props = self._run_text_prompts(vis, prompts, h, w, mh, mw)
         if use_depth_bg:
             raw_p1 = self._filter_oversized_depth_props(raw_p1, depth_mm, K, models)
