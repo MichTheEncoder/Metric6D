@@ -442,11 +442,18 @@ def multi_view_generate(
         raise ValueError("Invalid geometry or fusion parameters")
     rays = _rays(per_view_detections, views_K, views_T_cw, cad_diameter, len(template_rotations))
     required = 2 if len(views_K) == 2 else min_views
-    groups = _clusters(rays, required, ray_dist_ratio * cad_diameter)
+    tolerance = ray_dist_ratio * cad_diameter
+    groups = _clusters(rays, required, tolerance)
 
     def rank(item: tuple[list[_Ray], NDArray]) -> tuple[int, float, float]:
         group, point = item
-        return len(group), sum(r.score for r in group), -sum(r.distance(point) for r in group)
+        confidence = sum(r.score for r in group)
+        gap = sum(r.distance(point) for r in group)
+        if len(group) == 2 and tolerance > 0:
+            # The highest-scoring box in each view may belong to different instances.
+            # With no third ray to resolve the pairing, penalize the normalized ray gap.
+            confidence *= max(0., 1 - gap / tolerance)
+        return len(group), confidence, -gap
 
     results: list[Instance] = []
     used: set[tuple[int, int]] = set()

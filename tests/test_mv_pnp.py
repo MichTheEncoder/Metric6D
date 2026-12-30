@@ -51,6 +51,30 @@ def test_metric_pose(n_views, backend, monkeypatch):
     assert np.rad2deg(Rotation.from_matrix(result.R @ R.T).magnitude()) < 0.5
 
 
+@pytest.mark.parametrize("prefer_lm", [True, False])
+def test_minimum_camera_support_before_and_after_pnp(prefer_lm):
+    K = np.diag([900., 900., 1.])
+    T = np.eye(4)
+    T[0, 3] = -100.
+    X = np.random.default_rng(9).uniform(-50., 50., (40, 3))
+    t = np.array([0., 0., 700.])
+    pixels = []
+    for offset in (np.zeros(3), T[:3, 3]):
+        projected = (X + t + offset) @ K.T
+        pixels.append(projected[:, :2] / projected[:, 2:])
+
+    def solve(side):
+        return solve_mv_pnp([pixels[0], side], [X, X[:len(side)]], [K, K], [np.eye(4), T],
+                            np.eye(3), t, min_views=2, prefer_init_lm=prefer_lm)
+
+    assert solve(pixels[1][:6]).success
+    assert not solve(pixels[1][:5]).success
+    # Enough matches, but only one of the cameras actually agrees with the solution.
+    outliers = pixels[1].copy()
+    outliers[5:] += 200.
+    assert not solve(outliers).success
+
+
 def test_invalid_matches_keep_initial_pose():
     t = np.array([0, 0, 600])
     R = np.eye(3)

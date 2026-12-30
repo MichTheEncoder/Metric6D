@@ -108,5 +108,5 @@ def refine_local_pose(pipeline, obj_id, images, Ks, Ts, R, t, view, bbox, matche
         num_iters=2, prune_ratio=0.5, crop_size=pipeline.crop_size, pad_scale=1.90,
         ransac_thresh_crop_px=4.0, screen_to_k=2, screen_min_logit=-3.8,
         iter0_early_stop_logit=-3.2, post_pnp_rescore=True, batch_views=True,
-        dedup_pnp=True, min_view_logit=min_view_logit,
+        dedup_pnp=True, min_view_logit=min_view_logit, min_pnp_views=pipeline.min_pnp_views,
     )

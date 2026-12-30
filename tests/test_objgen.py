@@ -115,6 +115,25 @@ def test_ghost_rejection_two_camera_and_minimum_support():
     assert not multi_view_generate(views, Ks, Ts, templates, 100)
 
 
+def test_two_view_pairing_with_reversed_detection_confidence():
+    K = np.diag([800., 800., 1.])
+    centers = np.array([[-60., -5., 800.], [60., 5., 800.]])
+    views, poses = [], []
+    for dx, scores in ((200., [0.86, 0.84]), (-200., [0.84, 0.86])):
+        T = np.eye(4)
+        T[0, 3] = dx
+        poses.append(T)
+        uv = centers[:, :2] + [dx, 0.]
+        views.append(dict(bboxes_xyxy=np.hstack([uv - 35, uv + 35]),
+                          scores=np.array(scores), rot_dists=np.ones((2, 1))))
+    results = multi_view_generate(views, [K, K], poses, np.eye(3)[None], 100)
+    assert len(results) == 2
+    for obj in results:
+        (_, i), (_, j) = obj["matches"]
+        assert i == j
+        np.testing.assert_allclose(obj["t"], centers[i], atol=1e-4)
+
+
 def test_3d_nms_removes_duplicate_instance():
     views, Ks, Ts, templates, _, _ = _rig()
     for view in views:

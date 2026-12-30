@@ -195,6 +195,7 @@ def refine_object_multiview(
     precomputed_iter0_caches: list[tuple[Tensor, Tensor, object]] | None = None,
     prefer_init_lm: bool = False,
     min_view_logit: float | None = None,
+    min_pnp_views: int = 1,
     depth_refiner=None,
     depth_logit_weight: float = 0.0,
     depth_snap_pnp: bool = False,
@@ -230,6 +231,18 @@ def refine_object_multiview(
     extrinsics = [T.cpu().numpy() for _, _, T in views]
     T_R_all = torch.stack([T[:3, :3] for _, _, T in views])
     T_t_all = torch.stack([T[:3, 3] for _, _, T in views])
+    seed_views = None
+    if min_pnp_views > 1 and views_bboxes is not None:
+        detected = [box is not None for box in views_bboxes]
+        if sum(detected) >= min_pnp_views:
+            seed_views = torch.tensor(detected, device=vertices.device)
+
+    def rescore(logits, prior_logits):
+        # Compare poses on the same cameras. Occluded views excluded from PnP
+        # would otherwise suppress the aligned score and undo a valid update.
+        if min_pnp_views > 1:
+            logits = logits.masked_fill(~torch.isfinite(prior_logits), torch.nan)
+        return logits.nanmean(0).nan_to_num(nan=-torch.inf)
 
     # Optional fast coarse-to-fine scorer pre-screening before iterative PnP.
     # Caches per-view real crops & features so iteration 0 reuses them at zero cost.
@@ -455,8 +468,13 @@ def refine_object_multiview(
         # Step 3: Solve MV-PnP across hypotheses in parallel (C++ PoseLib releases the GIL).
         view_logits = torch.stack(scores, dim=1)
         if min_view_logit is not None:
-            # Occluded views must not pull the tracking prior away from the visible object.
-            valid = view_logits >= min_view_logit
+            # Coarse orientations can score poorly even in the cameras that
+            # triangulated the seed. Admit all visually supported views at the final solve.
+            valid = torch.isfinite(view_logits)
+            if min_pnp_views == 1 or iteration == num_iters - 1:
+                valid &= view_logits >= min_view_logit
+            elif seed_views is not None:
+                valid &= seed_views
             for k, v in (~valid).nonzero().tolist():
                 matches[k][v] = (empty_uv, empty_xyz)
             view_logits = view_logits.masked_fill(~valid, torch.nan)
@@ -476,7 +494,7 @@ def refine_object_multiview(
             uv, xyz = zip(*matches[k_idx])
             return solve_mv_pnp(
                 uv, xyz, intrinsics, extrinsics, rots_np[k_idx], trans_np[k_idx],
-                ransac_thresh_px=eff_ransac_px, prefer_init_lm=prefer_init_lm,
+                ransac_thresh_px=eff_ransac_px, prefer_init_lm=prefer_init_lm, min_views=min_pnp_views,
             )
 
         if n >= 2:
@@ -551,7 +569,7 @@ def refine_object_multiview(
                             refiner, real_batch.repeat_interleave(nu), buf_u["rgb"], **_render_geom_kwargs(refiner, buf_u)
                         ).float()
                     vis_u = buf_u["mask"].flatten(1).any(1)
-                    post_mean = sc_u.masked_fill(~vis_u, torch.nan).unflatten(0, (V, nu)).nanmean(0).nan_to_num(nan=-torch.inf)
+                    post_logits = sc_u.masked_fill(~vis_u, torch.nan).unflatten(0, (V, nu))
                 else:
                     post_scores = []
                     for v, (image, K, T) in enumerate(views):
@@ -563,8 +581,9 @@ def refine_object_multiview(
                             sc_u = refiner.score_renders(cache, buf_u["rgb"], **_render_geom_kwargs(refiner, buf_u)).float()
                         vis_u = buf_u["mask"].flatten(1).any(1)
                         post_scores.append(sc_u.masked_fill(~vis_u, torch.nan))
-                    post_mean = torch.stack(post_scores).nanmean(0).nan_to_num(nan=-torch.inf)
+                    post_logits = torch.stack(post_scores)
 
+                post_mean = rescore(post_logits, view_logits[upd].T)
                 slack = 0.25 if iteration == 0 else 0.10
                 for idx_u, k_idx in enumerate(upd):
                     new_sc = float(post_mean[idx_u].item())
@@ -577,6 +596,10 @@ def refine_object_multiview(
                         accepted[k_idx] = False
             for k_idx in superseded:
                 mean[k_idx] = -torch.inf
+
+        if min_pnp_views > 1:
+            # A strong score in one camera must not outrank a verified multi-camera pose.
+            mean.masked_fill_(~torch.as_tensor(accepted, device=mean.device), -torch.inf)
 
         # Decoupled multi-hypothesis depth scoring: evaluate every active candidate at its OWN
         # optimal ray-snapped depth WITHOUT mutating Metric6D's RGB-aligned translations!
@@ -658,6 +681,7 @@ def refine_object_multiview(
             batch_views and post_pnp_rescore and last_real_batch is not None
             and last_iter_idx > 0 and last_best_shift < 0.12 * mesh_asset.diameter
         )
+        flip_views = view_logits[best, :, None]
         f_depth: Tensor | None = None
         if reuse_last:
             # Reuse final-iteration crop caches and skip identity RGB render (already scored as best_score).
@@ -671,7 +695,7 @@ def refine_object_multiview(
                     refiner, last_real_batch.repeat_interleave(nf), buf_f["rgb"], **_render_geom_kwargs(refiner, buf_f)
                 ).float()
             vis_f = buf_f["mask"].flatten(1).any(1)
-            flips_mean = sc_f.masked_fill(~vis_f, torch.nan).unflatten(0, (V, nf)).nanmean(0).nan_to_num(nan=-torch.inf)
+            flips_mean = rescore(sc_f.masked_fill(~vis_f, torch.nan).unflatten(0, (V, nf)), flip_views)
             f_mean = torch.cat([flips_mean.new_tensor([best_score]), flips_mean], dim=0)
             if use_depth_score:
                 Rf_all = T_R_all[0][None] @ cand_R
@@ -702,7 +726,7 @@ def refine_object_multiview(
                     refiner, f_real.repeat_interleave(nf), buf_f["rgb"], **_render_geom_kwargs(refiner, buf_f)
                 ).float()
             vis_f = buf_f["mask"].flatten(1).any(1)
-            f_mean = sc_f.masked_fill(~vis_f, torch.nan).unflatten(0, (V, nf)).nanmean(0).nan_to_num(nan=-torch.inf)
+            f_mean = rescore(sc_f.masked_fill(~vis_f, torch.nan).unflatten(0, (V, nf)), flip_views)
             if use_depth_score:
                 Rf_all = T_R_all[0][None] @ cand_R
                 tf_all = cand_t @ T_R_all[0].T + T_t_all[0][None]
@@ -726,7 +750,7 @@ def refine_object_multiview(
                     f_depth = depth_refiner.score_poses_z_snapped_batch(
                         mesh_asset, Rc, tc, crop=crop, K_crop=K_crop, crop_size=crop_size,
                     )
-            f_mean = torch.stack(f_scores).nanmean(0).nan_to_num(nan=-torch.inf)
+            f_mean = rescore(torch.stack(f_scores), flip_views)
 
         f_rank = (
             f_mean + float(depth_logit_weight) * torch.log(f_depth.to(f_mean.device).clamp_min(0.05))
@@ -743,6 +767,7 @@ def refine_object_multiview(
                 sim_thresh=sim_thresh, ransac_thresh_px=ransac_thresh_px,
                 ransac_thresh_crop_px=ransac_thresh_crop_px,
                 check_180_flips=False, post_pnp_rescore=post_pnp_rescore,
+                min_pnp_views=min_pnp_views, min_view_logit=min_view_logit,
                 batch_views=batch_views,
                 depth_refiner=depth_refiner,
                 depth_logit_weight=depth_logit_weight,

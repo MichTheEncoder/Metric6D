@@ -212,15 +212,17 @@ def solve_mv_pnp(
     min_inliers: int = 6,
     *,
     prefer_init_lm: bool = False,
+    min_views: int = 1,
 ) -> PnPResult:
     """Estimate object -> world. Extrinsics are world -> camera, in CAD units.
 
     PoseLib's generalized RANSAC and/or per-view OpenCV seeds are scored
     jointly. Invalid points are excluded but retain their mask positions.
-    Failure preserves the provided initialization (identity by default).
+    With min_views > 1, each required camera must contribute at least
+    min_inliers inliers. Failure preserves the provided initialization.
     """
-    if ransac_thresh_px <= 0 or min_inliers < 3:
-        raise ValueError("Expected positive threshold and at least three inliers")
+    if ransac_thresh_px <= 0 or min_inliers < 3 or min_views < 1:
+        raise ValueError("Expected positive threshold, at least three inliers and at least one view")
     if (init_R is None) != (init_t is None):
         raise ValueError("Supply both init_R and init_t")
     initial = (
@@ -245,6 +247,13 @@ def solve_mv_pnp(
     failure = PnPResult(*initial, 0, np.zeros_like(valid), np.inf, False)
     if valid.sum() < min_inliers:
         return failure
+    if min_views > 1 and sum(len(v.uv) >= min_inliers for v in views) < min_views:
+        return failure
+    splits = np.cumsum([len(v.uv) for v in views])[:-1] if min_views > 1 else None
+
+    def supported(mask):
+        return splits is None or sum(part.sum() >= min_inliers for part in np.split(mask, splits)) >= min_views
+
     xyz = np.concatenate([v.xyz for v in views])
     if np.linalg.matrix_rank(xyz - xyz.mean(0)) < 2:
         return failure
@@ -301,7 +310,8 @@ def solve_mv_pnp(
             mask = err <= ransac_thresh_px
             n_in = int(mask.sum())
             min_fast_inliers = max(min_inliers, min(16, int(0.30 * len(uv))))
-            if n_in >= min_fast_inliers and np.linalg.matrix_rank(xyz[mask] - xyz[mask].mean(0)) >= 2:
+            if (n_in >= min_fast_inliers and supported(mask)
+                    and np.linalg.matrix_rank(xyz[mask] - xyz[mask].mean(0)) >= 2):
                 full_mask = np.zeros_like(valid)
                 full_mask[valid] = mask
                 return PnPResult(*best, n_in, full_mask, float(err[mask].mean()), True)
@@ -355,6 +365,8 @@ def solve_mv_pnp(
         if np.array_equal(mask, err <= ransac_thresh_px):
             break
     mask = err <= ransac_thresh_px
+    if not supported(mask):
+        return failure
     full_mask = np.zeros_like(valid)
     full_mask[valid] = mask
     return PnPResult(*best, int(mask.sum()), full_mask, float(err[mask].mean()), True)

@@ -131,22 +131,22 @@ def paired_matches(pipeline, images, Ks, pairs, pad_scale, batch_chunk):
     return result
 
 
-def _solve(matches, Ks, Ts, pose, threshold, min_view_logit):
+def _solve(matches, Ks, Ts, pose, threshold, min_view_logit, min_views):
     logits = np.array([m.logit for m in matches])
     valid = np.isfinite(logits) & (logits >= min_view_logit)
-    if not valid.any():
+    if valid.sum() < min_views:
         return None
     uv = [m.uv if ok else m.uv[:0] for ok, m in zip(valid, matches)]
     xyz = [m.xyz if ok else m.xyz[:0] for ok, m in zip(valid, matches)]
     scale = np.median([m.scale for ok, m in zip(valid, matches) if ok])
     sol = solve_mv_pnp(uv, xyz, Ks, Ts, *pose, ransac_thresh_px=float(np.clip(threshold * scale, 1, 8)),
-                       prefer_init_lm=True)
+                       prefer_init_lm=True, min_views=min_views)
     if not sol.success or not np.isfinite(sol.t).all() or not np.isfinite(sol.R).all():
         return None
     parts = np.split(sol.inlier_mask, np.cumsum(list(map(len, uv)))[:-1])
     counts = [int(p.sum()) if T[2, :3] @ sol.t + T[2, 3] > 30 else 0 for p, T in zip(parts, Ts)]
     supported = np.asarray(counts) >= 6
-    if not supported.any():
+    if supported.sum() < min_views:
         return None
     return TrackedPose(sol.R, sol.t, float(logits[supported].mean()), logits.tolist(), counts, sol.reproj_error_px)
 
@@ -159,6 +159,8 @@ def track_poses(pipeline, views_rgb, views_K, views_T_cw, seeds, *, batch_chunk=
     V = len(views_rgb)
     if not V or V != len(views_K) or V != len(views_T_cw):
         raise ValueError("Tracking needs corresponding images, intrinsics and extrinsics")
+    if V < pipeline.min_pnp_views:
+        return [None] * len(seeds)
     images = [_image(im, pipeline.device) for im in views_rgb]
     Ks, Ts = np.asarray(views_K, dtype=np.float64), np.asarray(views_T_cw, dtype=np.float64)
     diameters = [pipeline.meshes[s.obj_id].diameter for s in seeds]
@@ -170,7 +172,8 @@ def track_poses(pipeline, views_rgb, views_K, views_T_cw, seeds, *, batch_chunk=
 
         def solve(j):
             i, pose = requests[j]
-            result = _solve(rows[j*V:(j+1)*V], Ks, Ts, pose, pipeline.ransac_thresh_crop_px or 4., min_view_logit)
+            result = _solve(rows[j*V:(j+1)*V], Ks, Ts, pose, pipeline.ransac_thresh_crop_px or 4.,
+                            min_view_logit, pipeline.min_pnp_views)
             if result is not None and np.linalg.norm(result.t - seeds[i].t) > max(60., .85 * diameters[i]):
                 return None
             return result

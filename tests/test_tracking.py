@@ -13,7 +13,7 @@ from metric6d.pipeline import tracking
 def test_retry_only_weak_instance_and_filter_before_pnp(monkeypatch):
     T = np.eye(4)
     T[0, 3] = 80.
-    pipe = SimpleNamespace(device=torch.device("cpu"), meshes={1: SimpleNamespace(diameter=100.)},
+    pipe = SimpleNamespace(device=torch.device("cpu"), meshes={1: SimpleNamespace(diameter=100.)}, min_pnp_views=1,
                            ransac_thresh_crop_px=4.)
     batches = []
 
@@ -25,7 +25,8 @@ def test_retry_only_weak_instance_and_filter_before_pnp(monkeypatch):
             rows.append(tracking.Match(np.zeros((8, 2)), np.zeros((8, 3)), 1., score))
         return rows
 
-    def solve(uv, xyz, Ks, Ts, R, t, *, ransac_thresh_px, prefer_init_lm):
+    def solve(uv, xyz, Ks, Ts, R, t, *, ransac_thresh_px, prefer_init_lm, min_views):
+        assert min_views == 1
         assert prefer_init_lm and list(map(len, uv)) == list(map(len, xyz)) == [0, 8]
         return SimpleNamespace(success=True, R=R, t=t, inlier_mask=np.ones(8, bool), reproj_error_px=1.)
 
@@ -38,6 +39,9 @@ def test_retry_only_weak_instance_and_filter_before_pnp(monkeypatch):
     assert [r.rescued for r in results] == [True, False]
     assert [r.t[0] for r in results] == [100., 0.]
     assert all(r.view_inliers == [0, 8] for r in results)
+    pipe.min_pnp_views = 2
+    assert tracking.track_poses(pipe, [np.zeros((4, 4, 3))] * 2, [np.eye(3)] * 2,
+                                [np.eye(4), T], seeds) == [None, None]
 
 
 def test_compile_once_and_fallback(monkeypatch):

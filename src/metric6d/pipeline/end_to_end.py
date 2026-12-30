@@ -151,6 +151,7 @@ class Metric6DPipeline:
         cross_object_nms_iou: float | None = 0.5,
         ransac_thresh_crop_px: float | None = None,
         compile_tracking: bool = False,
+        min_pnp_views: int = 1,
     ):
         self.refiner, self.renderer = refiner.eval(), renderer
         self.meshes = meshes
@@ -159,6 +160,7 @@ class Metric6DPipeline:
         self.score_thresh, self.max_detections = score_thresh, max_detections
         self.cross_object_nms_iou = cross_object_nms_iou
         self.ransac_thresh_crop_px = ransac_thresh_crop_px
+        self.min_pnp_views = min_pnp_views
         self.device = next(refiner.parameters()).device
         self.compiled_pairs = (CompiledPairs(refiner.forward_paired_batch)
                                if compile_tracking and self.device.type == "cuda" else None)
@@ -211,6 +213,7 @@ class Metric6DPipeline:
                          prune_ratio: float = 0.5, batch_views: bool = False,
                          dedup_pnp: bool = False,
                          early_stop_logit: float | None = None,
+                         min_view_logit: float | None = None,
                          objgen_ray_dist_ratio: float = 0.5,
                          objgen_nms_3d_ratio: float = 0.25) -> list[PosePrediction]:
         if len(views_rgb) < 2:
@@ -223,6 +226,7 @@ class Metric6DPipeline:
                            fallback_top_k=fallback_top_k, prune_ratio=prune_ratio,
                            batch_views=batch_views, dedup_pnp=dedup_pnp,
                            early_stop_logit=early_stop_logit,
+                           min_view_logit=min_view_logit,
                            objgen_ray_dist_ratio=objgen_ray_dist_ratio,
                            objgen_nms_3d_ratio=objgen_nms_3d_ratio)
 
@@ -264,6 +268,7 @@ class Metric6DPipeline:
                early_stop_logit: float | None = None,
                iter0_early_stop_logit: float | None = None,
                flip_min_logit: float | None = None,
+               min_view_logit: float | None = None,
                objgen_ray_dist_ratio: float = 0.5,
                objgen_nms_3d_ratio: float = 0.25,
                depth_refiner=None, depth_logit_weight: float = 0.0,
@@ -381,6 +386,7 @@ class Metric6DPipeline:
                       generation_s=generated - detected)
         return self._refine(
             images, Ks, Ts, seeds, iters, timing, start, generated,
+            min_view_logit=min_view_logit,
             screen_to_k=k if use_screen else None,
             screen_min_logit=screen_min_logit if use_screen else None,
             check_180_flips=check_180_flips,
@@ -411,7 +417,7 @@ class Metric6DPipeline:
 
         Each seed is (obj_id, [(R,t), ...], boxes_xyxy_per_view, confidence).
         Missing boxes may be None, in which case refinement uses projection.
-        min_view_logit excludes low-scoring views before solving the joint PnP.
+        min_view_logit excludes low-scoring views before the final joint PnP solve.
         Per-hypothesis view_logits and view_inliers follow input camera order.
         """
         start = self._clock()
@@ -507,6 +513,7 @@ class Metric6DPipeline:
                     flip_min_logit=flip_min_logit,
                     precomputed_iter0_caches=pre_caches[local_i],
                     prefer_init_lm=prefer_init_lm, min_view_logit=min_view_logit,
+                    min_pnp_views=self.min_pnp_views,
                     depth_refiner=depth_refiner,
                     depth_logit_weight=depth_logit_weight,
                     depth_snap_pnp=depth_snap_pnp)
